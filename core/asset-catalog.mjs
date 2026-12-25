@@ -864,13 +864,27 @@ export class AssetCatalog {
     if (!record) throw new Error(`找不到 Spine 资源：${key}`);
 
     const data = await safeReadJson(record.dataPath);
-    const names = Object.keys(data?.animations || {}).sort();
+    const animMap = data?.animations || {};
+    const names = Object.keys(animMap).sort();
+    // Detect pure one-shot relay transition clips (e.g. arm_up_R / arm_down_L):
+    // referenced by another animation's "relay" event and lacking a "loop_start" event.
+    const relaySet = new Set();
+    for (const anim of Object.values(animMap)) {
+      for (const ev of (anim?.events || [])) {
+        if (ev?.name === 'relay' && ev?.string) relaySet.add(ev.string);
+      }
+    }
+    for (const rName of [...relaySet]) {
+      const target = animMap[rName];
+      if (target?.events?.some(ev => ev?.name === 'loop_start')) relaySet.delete(rName);
+    }
     const groups = {
       body: [],
       face: [],
       lip: [],
       eye: [],
       single: [],
+      relay: [],
       other: [],
       all: names,
     };
@@ -878,6 +892,7 @@ export class AssetCatalog {
       if (/^lip_/i.test(name)) groups.lip.push(name);
       else if (/^face_/i.test(name)) groups.face.push(name);
       else if (/^eye_/i.test(name)) groups.eye.push(name);
+      else if (relaySet.has(name)) groups.relay.push(name);
       else if (/^(wait|idle|smile|angry|sad|surprise|shy|think|cheer|sigh|nod)/i.test(name)) groups.body.push(name);
       else groups.other.push(name);
     }
@@ -886,6 +901,7 @@ export class AssetCatalog {
     const result = {
       key,
       animations: groups,
+      relayAnims: [...relaySet].sort(),
       recommendedCombos: (comboEntry?.top20Combos || []).filter(c =>
         (!c.charAnim1 || names.includes(c.charAnim1)) &&
         (!c.charAnim2 || c.charAnim2 === 'blank' || names.includes(c.charAnim2)),

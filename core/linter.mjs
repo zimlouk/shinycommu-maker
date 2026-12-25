@@ -83,6 +83,7 @@ export async function lintProject(project, { catalog = null, audioIngest = null 
   let segTime = 0;
   let seenDialogueInSeg = false;
   const charHadSingleAnim = new Set();
+  const charSpineRef = new Map();
 
   for (let i = 0; i < flat.length; i += 1) {
     const entry = flat[i];
@@ -98,11 +99,15 @@ export async function lintProject(project, { catalog = null, audioIngest = null 
     if (row.voice && !isAssetCommand(row.voice) && studioMediaPattern.test(row.voice)) {
       await checkAsset(entry, 'voice', row.voice, '配音');
     }
-    if (row.charType && row.charId && catalog) {
-      const spineKey = `${row.charType}/${row.charCategory || 'stand'}/${row.charId}`;
-      const ok = await catalog.hasAsset('spine', spineKey);
-      if (!ok) {
-        push('error', 'MISSING_SPINE', entry, `找不到 Spine 立绘：${spineKey}`, '从已挂载 Spine 列表中重新选择');
+    if (row.charType && row.charId) {
+      const ref = { type: row.charType, category: row.charCategory || 'stand', id: row.charId };
+      if (row.charLabel) charSpineRef.set(row.charLabel, ref);
+      if (catalog) {
+        const spineKey = `${ref.type}/${ref.category}/${ref.id}`;
+        const ok = await catalog.hasAsset('spine', spineKey);
+        if (!ok) {
+          push('error', 'MISSING_SPINE', entry, `找不到 Spine 立绘：${spineKey}`, '从已挂载 Spine 列表中重新选择');
+        }
       }
     }
 
@@ -169,6 +174,29 @@ export async function lintProject(project, { catalog = null, audioIngest = null 
           entry,
           '立绘退场与下一行切背景分在两行，可能在 Viewer 中产生 1 帧立绘残留',
           '建议将退场与切背景合并到同一行执行',
+        );
+      }
+    }
+
+    // Relay animation looping risk check (e.g. arm_up_R placed directly in charAnim1)
+    if (row.charAnim1 && row.charAnim1Loop !== false) {
+      let isRelay = false;
+      const ref = row.charLabel ? charSpineRef.get(row.charLabel) : null;
+      if (ref && catalog && typeof catalog.getSpineAnimations === 'function') {
+        try {
+          const animInfo = await catalog.getSpineAnimations(ref.type, ref.category, ref.id);
+          if (animInfo?.relayAnims?.includes(row.charAnim1)) isRelay = true;
+        } catch (_) {}
+      } else if (/^arm_/i.test(row.charAnim1)) {
+        isRelay = true;
+      }
+      if (isRelay) {
+        push(
+          'warning',
+          'RELAY_ANIM_IN_ANIM1',
+          entry,
+          `主动作 charAnim1 (${row.charAnim1}) 是短过渡中继动画（无 loop_start），默认循环播放会导致立绘抽搐`,
+          '建议改用目标待机动作（如 wait1，由前序动作自动触发一次中继过渡），或显式设 charAnim1Loop: false',
         );
       }
     }

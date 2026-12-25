@@ -249,3 +249,41 @@ test('Chapter Title Popup round-trips cleanly through settings, viewerRows, impo
     await rm(tmpDir, { recursive: true, force: true });
   }
 });
+
+test('Linter flags pure relay animation placed in charAnim1 (RELAY_ANIM_IN_ANIM1)', async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sc-studio-relay-'));
+  try {
+    const rt = createStudioRuntime({ dataDir: tmpDir });
+    const proj = await rt.createAndSaveProject({ id: 'relay_demo', title: 'Relay Test' });
+    const uid0 = proj.acts[0].rows[0].uid;
+    const m1 = await rt.mutateProject('relay_demo', {
+      expectedRevision: 1,
+      operations: [
+        {
+          op: 'update',
+          uid: uid0,
+          patch: {
+            charLabel: 'hazuki',
+            charType: 'characters',
+            charCategory: 'stand',
+            charId: '091',
+            charAnim1: 'arm_up_R',
+            speaker: 'はづき',
+            text: 'テスト',
+          },
+        },
+      ],
+    });
+    const lintBad = await rt.lint(m1.project);
+    assert.ok(lintBad.issues.some(i => i.code === 'RELAY_ANIM_IN_ANIM1'), 'Expected RELAY_ANIM_IN_ANIM1 warning');
+
+    const m2 = await rt.mutateProject('relay_demo', {
+      expectedRevision: 2,
+      operations: [{ op: 'update', uid: uid0, patch: { charAnim1: 'wait1' } }],
+    });
+    const lintGood = await rt.lint(m2.project);
+    assert.ok(!lintGood.issues.some(i => i.code === 'RELAY_ANIM_IN_ANIM1'), 'wait1 should clear RELAY_ANIM_IN_ANIM1');
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});

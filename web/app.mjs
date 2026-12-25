@@ -166,7 +166,7 @@ function renderAll({ scrubImmediate = false, scrollToSelected = false, keepDom =
   ensureValidSelection();
   updateTopbarState();
   scriptPane.render({ scrollToSelected, keepDom });
-  rhythmView.render();
+  rhythmView.render({ scrollToSelected, keepDom });
   stagePane.scheduleScrub({ immediate: scrubImmediate });
 }
 
@@ -268,9 +268,14 @@ const ctx = {
   selectRowByUid: (uid, { scroll = false } = {}) => {
     const loc = state.project ? findRowByUid(state.project, uid) : null;
     if (!loc) return;
+    const sameAct = loc.act.id === state.activeActId;
     state.activeActId = loc.act.id;
     state.selectedUid = uid;
-    renderAll({ scrubImmediate: true, scrollToSelected: scroll });
+    ensureValidSelection();
+    updateTopbarState();
+    scriptPane.render({ scrollToSelected: scroll, keepDom: sameAct, updateRibbon: true });
+    rhythmView.render({ scrollToSelected: scroll, keepDom: true });
+    stagePane.scheduleScrub({ immediate: true });
   },
 
   toggleMultiSelect: uid => {
@@ -285,13 +290,15 @@ const ctx = {
       const flat = flattenRows(state.project);
       const target = flat[flatIndex];
       if (target) {
+        const sameAct = target.actId === state.activeActId;
         state.activeActId = target.actId;
         state.selectedUid = target.uid;
-        scriptPane.render({ scrollToSelected: true });
-        rhythmView.render();
+        scriptPane.render({ scrollToSelected: true, keepDom: sameAct, updateRibbon: true });
+        rhythmView.render({ keepDom: true, scrollToSelected: true });
       }
     } else {
-      scriptPane.render();
+      scriptPane.render({ keepDom: true });
+      rhythmView.render({ keepDom: true });
     }
   },
 
@@ -496,7 +503,7 @@ function setDockMode(mode) {
   dockRhythmBtn.setAttribute('aria-selected', String(mode === 'rhythm'));
   filmstripViewEl.hidden = mode !== 'filmstrip';
   rhythmPaneEl.hidden = mode !== 'rhythm';
-  if (mode === 'rhythm') rhythmView.render();
+  if (mode === 'rhythm') rhythmView.render({ scrollToSelected: true });
   else scriptPane.render({ scrollToSelected: true, keepDom: true });
 }
 

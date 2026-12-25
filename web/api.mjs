@@ -294,9 +294,10 @@ class AuditionPlayer {
   }
 
   stop() {
+    const wasIdle = this.activeKey === null && this.audio.paused;
     this.audio.pause();
     this.activeKey = null;
-    this._emit();
+    if (!wasIdle) this._emit();
   }
 }
 

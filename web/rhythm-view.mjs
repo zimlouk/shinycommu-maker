@@ -5,6 +5,56 @@ import { audition, formatMs, mediaAudioUrl, resolveSpeakerMeta } from '/web/api.
 export function createRhythmView(ctx) {
   const root = document.getElementById('rhythm-pane');
   let pxPerSec = 42;
+  let lastScrollLeft = 0;
+  let lastProjectId = null;
+  let lastRenderedSig = null;
+
+  function ensureBlockVisible(scrollEl, targetEl, { smooth = true } = {}) {
+    if (!scrollEl || !targetEl) return;
+    const left = targetEl.offsetLeft;
+    const right = left + targetEl.offsetWidth;
+    const viewLeft = scrollEl.scrollLeft;
+    const viewWidth = scrollEl.clientWidth || 0;
+    if (!viewWidth) return;
+    const viewRight = viewLeft + viewWidth;
+    const padLeft = 28;
+    const padRight = 56;
+    if (left < viewLeft + padLeft || right > viewRight - padRight) {
+      const nextLeft = Math.max(0, left - Math.round(viewWidth * 0.25));
+      if (smooth && typeof scrollEl.scrollTo === 'function') {
+        scrollEl.scrollTo({ left: nextLeft, behavior: 'smooth' });
+      } else {
+        scrollEl.scrollLeft = nextLeft;
+      }
+      lastScrollLeft = nextLeft;
+    }
+  }
+
+  function syncActiveHighlights({ scrollToSelected = false } = {}) {
+    const scrollEl = root.querySelector('.rhythm-scroll');
+    if (!scrollEl) return false;
+    const selectedUid = ctx.getSelectedUid();
+    const playingFlat = ctx.getPlayingFlatIndex();
+    let playingBlock = null;
+    let selectedBlock = null;
+    for (const el of scrollEl.querySelectorAll('.rhythm-block[data-uid]')) {
+      const uid = el.dataset.uid;
+      const isSelected = uid === selectedUid;
+      const isPlaying = playingFlat != null && el.dataset.flatIndex === String(playingFlat);
+      if (isSelected) el.dataset.selected = 'true';
+      else delete el.dataset.selected;
+      if (isPlaying) el.dataset.playing = 'true';
+      else delete el.dataset.playing;
+      if (el.dataset.lane === 'dlg') {
+        if (isPlaying) playingBlock = el;
+        if (isSelected) selectedBlock = el;
+      }
+    }
+    if (scrollToSelected) {
+      ensureBlockVisible(scrollEl, playingBlock || selectedBlock, { smooth: true });
+    }
+    return true;
+  }
 
   function computeTimeline(project) {
     const flat = flattenRows(project);
@@ -96,13 +146,29 @@ export function createRhythmView(ctx) {
     };
   }
 
-  function render() {
+  function render({ keepDom = false, scrollToSelected = false } = {}) {
     if (root.hidden) return;
     const project = ctx.getProject();
     if (!project) return;
+    const existingScroll = root.querySelector('.rhythm-scroll');
+    if (existingScroll && lastProjectId === project.id) {
+      lastScrollLeft = existingScroll.scrollLeft;
+    }
+    const flatCount = project.acts.reduce((sum, a) => sum + a.rows.length, 0);
+    const sig = `${project.id}:${project.revision || 0}:${flatCount}:${pxPerSec}:${audition.activeKey || ''}`;
+    if (keepDom && existingScroll && lastRenderedSig === sig) {
+      syncActiveHighlights({ scrollToSelected });
+      return;
+    }
+    const isSameProject = lastProjectId === project.id;
+    if (!isSameProject) lastScrollLeft = 0;
+    lastProjectId = project.id;
+    lastRenderedSig = sig;
+
     const tl = computeTimeline(project);
     const selectedUid = ctx.getSelectedUid();
     const selectedRow = ctx.getSelectedRow();
+    const playingFlat = ctx.getPlayingFlatIndex();
     const totalPx = Math.max(920, Math.ceil((tl.totalMs / 1000) * pxPerSec) + 80);
 
     root.innerHTML = '';
@@ -166,6 +232,14 @@ export function createRhythmView(ctx) {
 
     const scroll = document.createElement('div');
     scroll.className = 'rhythm-scroll';
+    scroll.addEventListener('scroll', () => { lastScrollLeft = scroll.scrollLeft; }, { passive: true });
+    scroll.addEventListener('wheel', ev => {
+      if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX) && scroll.scrollWidth > scroll.clientWidth) {
+        scroll.scrollLeft += ev.deltaY;
+        lastScrollLeft = scroll.scrollLeft;
+        ev.preventDefault();
+      }
+    }, { passive: false });
     const tracks = document.createElement('div');
     tracks.className = 'rhythm-tracks';
     tracks.style.width = `${totalPx}px`;
@@ -206,16 +280,28 @@ export function createRhythmView(ctx) {
 
     const rowLane = document.createElement('div');
     rowLane.className = 'rhythm-lane lane-dlg';
+    let playingBlock = null;
+    let selectedBlock = null;
     for (const blk of tl.rowBlocks) {
       const row = blk.entry.row;
       const meta = resolveSpeakerMeta(row.speaker, project.cast || []);
       const el = document.createElement('button');
       el.type = 'button';
       el.className = 'rhythm-block';
+      el.dataset.uid = blk.entry.uid;
+      el.dataset.flatIndex = String(blk.entry.flatIndex);
+      el.dataset.lane = 'dlg';
       el.style.setProperty('--idol-color', meta.color);
       el.style.left = `${(blk.startMs / 1000) * pxPerSec}px`;
       el.style.width = `${Math.max(26, (blk.durMs / 1000) * pxPerSec - 2)}px`;
-      if (blk.entry.uid === selectedUid) el.dataset.selected = 'true';
+      if (blk.entry.uid === selectedUid) {
+        el.dataset.selected = 'true';
+        selectedBlock = el;
+      }
+      if (playingFlat === blk.entry.flatIndex) {
+        el.dataset.playing = 'true';
+        playingBlock = el;
+      }
       if (Math.abs(blk.driftMs) > 5) el.dataset.drift = 'true';
       const title = blk.isDialogue
         ? `${blk.entry.flatIndex + 1}. ${japanese(row).slice(0, 18)}`
@@ -234,11 +320,15 @@ export function createRhythmView(ctx) {
       const el = document.createElement('button');
       el.type = 'button';
       el.className = 'rhythm-block';
+      el.dataset.uid = mk.uid;
+      el.dataset.flatIndex = String(mk.flatIndex);
+      el.dataset.lane = 'cue';
       el.style.left = `${(mk.timeMs / 1000) * pxPerSec}px`;
       el.style.width = 'auto';
       el.style.maxWidth = '130px';
       el.style.padding = '1px 6px';
       if (mk.uid === selectedUid) el.dataset.selected = 'true';
+      if (playingFlat === mk.flatIndex) el.dataset.playing = 'true';
       el.innerHTML = `<span class="rhythm-block-title">${escapeHtml(mk.label)}</span>`;
       el.addEventListener('click', () => ctx.selectRowByUid(mk.uid, { scroll: true }));
       cueLane.appendChild(el);
@@ -248,9 +338,15 @@ export function createRhythmView(ctx) {
     scroll.appendChild(tracks);
     body.appendChild(scroll);
     root.appendChild(body);
+    if (isSameProject && lastScrollLeft > 0) {
+      scroll.scrollLeft = lastScrollLeft;
+    }
+    if (scrollToSelected) {
+      ensureBlockVisible(scroll, playingBlock || selectedBlock, { smooth: isSameProject });
+    }
   }
 
-  audition.subscribe(() => { if (!root.hidden) render(); });
+  audition.subscribe(() => { if (!root.hidden) render({ keepDom: true }); });
 
   return { render };
 }

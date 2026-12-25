@@ -319,7 +319,28 @@ export function createScriptPane(ctx) {
     }
   }
 
-  function renderFilmstrip({ scrollToSelected = false } = {}) {
+  let lastFilmstripContext = null;
+
+  function ensureFilmCardVisible(card, { smooth = true } = {}) {
+    if (!card || !filmstripEl) return;
+    const viewWidth = filmstripEl.clientWidth || 0;
+    if (!viewWidth) return;
+    const left = card.offsetLeft;
+    const right = left + card.offsetWidth;
+    const viewLeft = filmstripEl.scrollLeft;
+    const viewRight = viewLeft + viewWidth;
+    const pad = 20;
+    if (left < viewLeft + pad || right > viewRight - pad) {
+      const nextLeft = Math.max(0, left - Math.round((viewWidth - card.offsetWidth) / 3));
+      if (smooth && typeof filmstripEl.scrollTo === 'function') {
+        filmstripEl.scrollTo({ left: nextLeft, behavior: 'smooth' });
+      } else {
+        filmstripEl.scrollLeft = nextLeft;
+      }
+    }
+  }
+
+  function renderFilmstrip({ scrollToSelected = false, keepDom = false } = {}) {
     const project = ctx.getProject();
     if (!project) return;
     renderActs();
@@ -331,6 +352,39 @@ export function createScriptPane(ctx) {
     const selectedUid = ctx.getSelectedUid();
     const multi = ctx.getMultiSelectedUids();
     const playingFlat = ctx.getPlayingFlatIndex();
+    const contextKey = `${project.id}:${activeActId}`;
+    const sameContext = lastFilmstripContext === contextKey;
+
+    // Fast in-place update during Auto playback or selection changes: never wipe innerHTML or reset scrollLeft
+    if (keepDom && sameContext && flat.length > 0 && filmstripEl.children.length === flat.length) {
+      let matchesDom = true;
+      let selectedCard = null;
+      for (let i = 0; i < flat.length; i += 1) {
+        const card = filmstripEl.children[i];
+        const entry = flat[i];
+        if (!card || card.dataset.uid !== entry.uid) {
+          matchesDom = false;
+          break;
+        }
+        if (entry.uid === selectedUid) {
+          card.dataset.selected = 'true';
+          selectedCard = card;
+        } else {
+          delete card.dataset.selected;
+        }
+        if (playingFlat === entry.flatIndex) card.dataset.playing = 'true';
+        else delete card.dataset.playing;
+        const cb = card.querySelector('input[type="checkbox"]');
+        if (cb) cb.checked = multi.has(entry.uid);
+      }
+      if (matchesDom) {
+        if (scrollToSelected && selectedCard) ensureFilmCardVisible(selectedCard, { smooth: true });
+        return;
+      }
+    }
+
+    const prevScrollLeft = sameContext ? filmstripEl.scrollLeft : 0;
+    lastFilmstripContext = contextKey;
 
     filmstripEl.innerHTML = '';
     if (!flat.length) {
@@ -434,8 +488,11 @@ export function createScriptPane(ctx) {
       filmstripEl.appendChild(card);
     }
 
+    if (sameContext && prevScrollLeft > 0) {
+      filmstripEl.scrollLeft = prevScrollLeft;
+    }
     if (scrollToSelected && selectedCard) {
-      selectedCard.scrollIntoView({ inline: 'nearest', block: 'nearest', behavior: 'smooth' });
+      ensureFilmCardVisible(selectedCard, { smooth: sameContext });
     }
   }
 
@@ -1014,10 +1071,10 @@ export function createScriptPane(ctx) {
   }
 
   return {
-    render: ({ scrollToSelected = false, keepDom = false } = {}) => {
-      renderDialogueRibbon({ force: !keepDom });
-      renderFilmstrip({ scrollToSelected });
-      if (!keepDom) renderSideDock();
+    render: ({ scrollToSelected = false, keepDom = false, updateRibbon = false } = {}) => {
+      renderDialogueRibbon({ force: !keepDom || updateRibbon });
+      renderFilmstrip({ scrollToSelected, keepDom });
+      if (!keepDom || (updateRibbon && !sideBody.contains(document.activeElement))) renderSideDock();
     },
     renderActs,
     openTune: () => setSideMode('tune'),

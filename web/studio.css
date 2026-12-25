@@ -1659,6 +1659,12 @@ button, select { cursor: pointer; }
   z-index: 3;
 }
 
+.rhythm-block[data-playing="true"] {
+  border-color: var(--enza-ok);
+  box-shadow: 0 0 0 2px rgba(29, 117, 72, 0.25);
+  z-index: 4;
+}
+
 .rhythm-block[data-drift="true"] {
   border-color: var(--enza-err);
   background: var(--enza-err-soft);
