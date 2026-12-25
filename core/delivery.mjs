@@ -17,7 +17,7 @@ export function viewerLink(eventType, id, { previewMode = 'transCover' } = {}) {
   return `${base}&transCover=on`;
 }
 
-export async function packViewerEntries(project, { audioIngest, mounts = [] }) {
+export async function packViewerEntries(project, { audioIngest, mounts = [], dataDir = null }) {
   const rows = validateViewerRows(viewerRows(project));
   const files = [{ name: `assets/json/studio/${project.id}.json`, data: jsonBytes(rows) }];
   const seenFiles = new Set([files[0].name]);
@@ -98,19 +98,58 @@ export async function packViewerEntries(project, { audioIngest, mounts = [] }) {
     }
   }
 
+  // Include Chapter Title Popup icon (custom uploaded or mounted card art/icon)
+  const popupMeta = rows[0]?.chapterPopup;
+  if (popupMeta) {
+    const relIcon = popupMeta.iconAsset
+      ? String(popupMeta.iconAsset).replace(/^\/+/, '').replace(/^assets\//i, '')
+      : (popupMeta.cardId
+        ? `images/content/${String(popupMeta.cardId).startsWith('2') ? 'support_idols' : 'idols'}/icon/${popupMeta.cardId}.png`
+        : '');
+    if (relIcon) {
+      const targetName = `assets/${relIcon}`;
+      if (!seenFiles.has(targetName)) {
+        let iconBytes = null;
+        const customMatch = /^images\/studio-popup\/([a-zA-Z0-9][a-zA-Z0-9_-]{1,63})\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,95})$/.exec(relIcon);
+        if (customMatch && (dataDir || audioIngest?.dataDir)) {
+          const baseData = dataDir || audioIngest.dataDir;
+          try {
+            iconBytes = await readFile(path.join(baseData, 'media', 'popup', customMatch[1], customMatch[2]));
+          } catch (error) {
+            if (error.code !== 'ENOENT') throw error;
+          }
+        }
+        if (!iconBytes) {
+          for (const mount of mounts) {
+            try {
+              iconBytes = await readFile(path.join(mount, relIcon));
+              break;
+            } catch (error) {
+              if (error.code !== 'ENOENT') throw error;
+            }
+          }
+        }
+        if (iconBytes) {
+          seenFiles.add(targetName);
+          files.push({ name: targetName, data: iconBytes });
+        }
+      }
+    }
+  }
+
   return { rows, files };
 }
 
-export async function exportViewerZip(project, { audioIngest, mounts = [] }) {
-  const { files } = await packViewerEntries(project, { audioIngest, mounts });
+export async function exportViewerZip(project, { audioIngest, mounts = [], dataDir = null }) {
+  const { files } = await packViewerEntries(project, { audioIngest, mounts, dataDir });
   return {
     zip: createZip(files),
     entryNames: files.map(f => f.name),
   };
 }
 
-export async function publishToViewer(project, { viewerDir, audioIngest, mounts = [], previewMode = null }) {
-  const { rows, files } = await packViewerEntries(project, { audioIngest, mounts });
+export async function publishToViewer(project, { viewerDir, audioIngest, mounts = [], dataDir = null, previewMode = null }) {
+  const { rows, files } = await packViewerEntries(project, { audioIngest, mounts, dataDir });
   // Write audio assets before scenario JSON so Viewer never observes half-written state
   const ordered = [...files.slice(1), files[0]];
   for (const file of ordered) {

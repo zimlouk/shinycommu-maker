@@ -1,5 +1,7 @@
 .data/
 core/tools/
+viewer/assets/
+viewer/config.json
 .DS_Store
 Thumbs.db
 *.log

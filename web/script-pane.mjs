@@ -6,6 +6,7 @@ import {
   bgThumbUrl,
   formatMs,
   mediaAudioUrl,
+  popupIconUrl,
   resolveSpeakerMeta,
   textFrameUrl,
 } from '/web/api.mjs';
@@ -543,7 +544,9 @@ export function createScriptPane(ctx) {
     quickPos.className = 'combo-pills';
     for (const pr of [
       { label: '左(284)', patch: { charPosition: { x: 284, y: 640, order: 0 } } },
+      { label: '双左(348)', patch: { charPosition: { x: 348, y: 640, order: 0 } } },
       { label: '中(568)', patch: { charPosition: { x: 568, y: 640, order: 0 } } },
+      { label: '双右(788)', patch: { charPosition: { x: 788, y: 640, order: 0 } } },
       { label: '右(852)', patch: { charPosition: { x: 852, y: 640, order: 0 } } },
       { label: '淡入入场', patch: { charEffect: { type: 'from', alpha: 0, time: 300 } } },
       { label: '淡出退场', patch: { charEffect: { type: 'to', alpha: 0, time: 300 } } },
@@ -750,6 +753,69 @@ export function createScriptPane(ctx) {
     }
     sceneGroup.appendChild(curtainPills);
     sideBody.appendChild(sceneGroup);
+
+    // Group 2b: Chapter Title Popup (enza opening top-left card + title banner)
+    const popupCfg = project.settings?.chapterPopup || { enabled: false, name: '', catIcon: 'idol', cardId: '', iconAsset: '' };
+    const popupGroup = document.createElement('section');
+    popupGroup.className = 'enza-group';
+    const curPopupIconUrl = popupIconUrl(popupCfg);
+    popupGroup.innerHTML = `
+      <div class="enza-section-head">
+        <span class="enza-capsule-tag">开场章节标题弹窗</span>
+        <span class="enza-dotted-rule"></span>
+        <button type="button" class="enza-btn-pink compact" data-popup-preview>✦ 舞台试看</button>
+      </div>
+      <label class="popup-toggle-row">
+        <input type="checkbox" id="chk-popup-enabled" ${popupCfg.enabled ? 'checked' : ''}>
+        <span>开播时在左上角弹出原版章节标题卡片</span>
+      </label>
+      <div class="field">
+        <span class="field-label">章节标题（留空时试看默认用作品标题）</span>
+        <input type="text" id="inp-popup-name" maxlength="80" value="${escapeHtml(popupCfg.name || '')}" placeholder="${escapeHtml(project.title || '例如：秋香る')}">
+      </div>
+      <div class="combo-pills" data-popup-types></div>
+      <div class="popup-icon-row">
+        <div class="popup-icon-preview">${curPopupIconUrl ? `<img src="${curPopupIconUrl}" alt="">` : '<span>无图</span>'}</div>
+        <div class="popup-icon-meta">
+          <div class="popup-icon-label">${escapeHtml(popupCfg.cardId || (popupCfg.iconAsset ? popupCfg.iconAsset.split('/').pop() : '未选择左侧卡图'))}</div>
+          <div class="popup-icon-actions">
+            <button type="button" class="enza-btn compact" data-popup-pick>选卡图 / 传图</button>
+            ${popupCfg.iconAsset || popupCfg.cardId ? '<button type="button" class="enza-btn compact danger-ink" data-popup-clear>清图</button>' : ''}
+          </div>
+        </div>
+      </div>
+    `;
+    popupGroup.querySelector('#chk-popup-enabled').addEventListener('change', ev => {
+      const checked = ev.target.checked;
+      const patch = { enabled: checked };
+      if (checked && !popupCfg.name && project.title) patch.name = project.title;
+      ctx.updateChapterPopup(patch, checked ? '启用开场章节弹窗' : '关闭开场章节弹窗');
+    });
+    popupGroup.querySelector('#inp-popup-name').addEventListener('change', ev => {
+      const name = ev.target.value.trim();
+      ctx.updateChapterPopup({ name, ...(name ? { enabled: true } : {}) }, '修改章节弹窗标题');
+    });
+    const typesWrap = popupGroup.querySelector('[data-popup-types]');
+    for (const tp of [
+      { id: 'idol', label: 'アイドル (idol)' },
+      { id: 'support', label: 'サポート (support)' },
+      { id: 'produce', label: 'プロデュース (produce)' },
+      { id: 'after', label: 'True End (after)' },
+    ]) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'combo-pill';
+      if ((popupCfg.catIcon || 'idol') === tp.id) b.dataset.active = 'true';
+      b.textContent = tp.label;
+      b.addEventListener('click', () => ctx.updateChapterPopup({ catIcon: tp.id, enabled: true }, `切换弹窗分类 ${tp.id}`));
+      typesWrap.appendChild(b);
+    }
+    popupGroup.querySelector('[data-popup-pick]').addEventListener('click', () => ctx.openPicker('card_icon'));
+    popupGroup.querySelector('[data-popup-clear]')?.addEventListener('click', () => {
+      ctx.updateChapterPopup({ cardId: '', iconAsset: '' }, '清除弹窗卡图');
+    });
+    popupGroup.querySelector('[data-popup-preview]').addEventListener('click', () => ctx.previewChapterPopup());
+    sideBody.appendChild(popupGroup);
 
     // Group 3: Frame, Timing & Branching
     const frameGroup = document.createElement('section');

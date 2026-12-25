@@ -7,23 +7,24 @@ import { fileURLToPath } from 'node:url';
 import { createStudioServer } from '../server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-const DEFAULT_VIEWER_DIR = path.resolve(__dirname, '..', '..', 'ShinyScenarioViewer-1.1');
+const DEFAULT_VIEWER_DIR = path.resolve(__dirname, '..', 'viewer');
+const LEGACY_ASSETS_DIR = path.resolve(__dirname, '..', '..', 'ShinyScenarioViewer-1.1', 'assets');
 
 async function resolveTestViewerDir(tmpDir) {
-  if (await stat(path.join(DEFAULT_VIEWER_DIR, 'index.html')).catch(() => null)) {
-    return { viewerDir: DEFAULT_VIEWER_DIR, hasRealAssets: true };
+  const hasRealAssets = Boolean(await stat(path.join(LEGACY_ASSETS_DIR, 'images', 'event', 'bg')).catch(() => null));
+  if (hasRealAssets && await stat(path.join(DEFAULT_VIEWER_DIR, 'index.html')).catch(() => null)) {
+    return { viewerDir: DEFAULT_VIEWER_DIR, extraAssets: [], hasRealAssets: true };
   }
-  const mockViewer = path.join(tmpDir, 'mock-viewer');
-  await mkdir(path.join(mockViewer, 'assets', 'images', 'event', 'bg'), { recursive: true });
-  await mkdir(path.join(mockViewer, 'assets', 'sounds', 'se', 'event'), { recursive: true });
-  await writeFile(path.join(mockViewer, 'index.html'), '<!doctype html><html><body>mock viewer</body></html>', 'utf8');
-  await writeFile(path.join(mockViewer, 'assets', 'images', 'event', 'bg', '00001.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
-  await writeFile(path.join(mockViewer, 'assets', 'sounds', 'se', 'event', '0182.m4a'), Buffer.from('00000018667479704d344120', 'hex'));
-  return { viewerDir: mockViewer, hasRealAssets: false };
+  const mockAssets = path.join(tmpDir, 'mock-assets');
+  await mkdir(path.join(mockAssets, 'images', 'event', 'bg'), { recursive: true });
+  await mkdir(path.join(mockAssets, 'sounds', 'se', 'event'), { recursive: true });
+  await writeFile(path.join(mockAssets, 'images', 'event', 'bg', '00001.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  await writeFile(path.join(mockAssets, 'sounds', 'se', 'event', '0182.m4a'), Buffer.from('00000018667479704d344120', 'hex'));
+  return { viewerDir: DEFAULT_VIEWER_DIR, extraAssets: [mockAssets], hasRealAssets: false };
 }
 
-async function startEphemeralServer(dataDir, viewerDir) {
-  const { server, runtime } = createStudioServer({ dataDir, viewerDir });
+async function startEphemeralServer(dataDir, viewerDir, extraAssets = []) {
+  const { server, runtime } = createStudioServer({ dataDir, viewerDir, extraAssets });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -32,8 +33,8 @@ async function startEphemeralServer(dataDir, viewerDir) {
 
 test('HTTP API: CRUD, revision conflict, SSE notifications, search, and studioPreview bridge injection', async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sc-studio-api-'));
-  const { viewerDir, hasRealAssets } = await resolveTestViewerDir(tmpDir);
-  const { server, baseUrl } = await startEphemeralServer(tmpDir, viewerDir);
+  const { viewerDir, extraAssets, hasRealAssets } = await resolveTestViewerDir(tmpDir);
+  const { server, baseUrl } = await startEphemeralServer(tmpDir, viewerDir, extraAssets);
   try {
     // 1. Health check
     const health = await (await fetch(`${baseUrl}/api/health`)).json();
@@ -118,7 +119,44 @@ test('HTTP API: CRUD, revision conflict, SSE notifications, search, and studioPr
     assert.equal(normRes.report.strippedPeriods, 1);
     assert.equal(normRes.project.acts[0].rows[0].text, 'テストです');
 
-    // 7. Preview & JSON export
+    // 7b. Upload custom Chapter Title Popup icon and serve it via /viewer/assets/
+    const fakePng = Buffer.from('89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c489', 'hex');
+    const upIcon = await (await fetch(`${baseUrl}/api/studio/projects/api_demo/popup-icon`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': 'chapter_cover.png' },
+      body: fakePng,
+    })).json();
+    assert.equal(upIcon.ok, true);
+    assert.ok(upIcon.iconAsset.startsWith('images/studio-popup/api_demo/'));
+    const servedIcon = await fetch(`${baseUrl}${upIcon.thumbUrl}`);
+    assert.equal(servedIcon.status, 200);
+
+    // 7c. Config fallback & favicon work cleanly even when viewer/config.json is absent
+    const cfgRes = await fetch(`${baseUrl}/viewer/config.json`);
+    assert.equal(cfgRes.status, 200);
+    const favRes = await fetch(`${baseUrl}/favicon.ico`);
+    assert.equal(favRes.status, 204);
+
+    // 7c-2. Card icon bilingual/alias search + q/query parameter compatibility
+    if (hasRealAssets) {
+      const jpRes = await (await fetch(`${baseUrl}/api/assets/search?type=card_icon&query=${encodeURIComponent('にちか')}&limit=5`)).json();
+      assert.ok(jpRes.total > 0, 'card_icon Japanese kana search "にちか" must match');
+      assert.ok(jpRes.items[0].groupLabel, 'card_icon item must expose human-readable groupLabel');
+      const zhRes = await (await fetch(`${baseUrl}/api/assets/search?type=card_icon&q=${encodeURIComponent('樱木')}&limit=5`)).json();
+      assert.ok(zhRes.total > 0, 'card_icon Simplified Chinese search + ?q= alias must match');
+      const romajiRes = await (await fetch(`${baseUrl}/api/assets/search?type=card_icon&query=meguru&limit=5`)).json();
+      assert.ok(romajiRes.total > 0, 'card_icon romaji search "meguru" must match');
+    }
+
+    // 7d. Preview & JSON export (with chapterPopup attached)
+    await fetch(`${baseUrl}/api/studio/projects/api_demo/mutate`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expectedRevision: 3,
+        operations: [{ op: 'update_settings', patch: { chapterPopup: { enabled: true, name: '第一章', catIcon: 'idol', iconAsset: upIcon.iconAsset } } }],
+      }),
+    });
     const prev = await (await fetch(`${baseUrl}/api/studio/projects/api_demo/preview`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -133,6 +171,7 @@ test('HTTP API: CRUD, revision conflict, SSE notifications, search, and studioPr
     })).json();
     assert.equal(exportedRows[0].text, 'テストです');
     assert.equal(exportedRows[0].text_cn, '测试台词');
+    assert.equal(exportedRows[0].chapterPopup?.name, '第一章');
     assert.equal(exportedRows[0].uid, undefined);
   } finally {
     server.close();

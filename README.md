@@ -4,17 +4,20 @@
 
 > **感谢《アイドルマスター シャイニーカラーズ》（シャニマス）**
 
-一款**尽可能还原 enza 原版コミュ体验**、且**原生内置 `stdio` MCP（AI Agent 协同友好）**的零依赖本地剧情制作工作台，以 [**AsaHikari/ShinyScenarioViewer**](https://github.com/AsaHikari/ShinyScenarioViewer) 为唯一实机渲染与播放真值。
+一款**尽可能还原 enza 原版コミュ体验**、且**原生内置 `stdio` MCP（AI Agent 协同友好）**的零依赖本地剧情制作工作台，内置基于 [**AsaHikari/ShinyScenarioViewer**](https://github.com/AsaHikari/ShinyScenarioViewer)（`AGPL-3.0-only`）的实机 PIXI 渲染与播放内核，单仓开箱一体化。
 
-> **免责与版权说明**：本仓库仅包含工具代码与开源社区整理的中文音效检索索引（`core/data/se_neon_labels.json`），**不包含**任何《偶像大师 闪耀色彩》游戏版权素材（背景、立绘、字体、音频、Spine）或 `ShinyScenarioViewer` 本体；使用前请自行准备本地 [`ShinyScenarioViewer`](https://github.com/AsaHikari/ShinyScenarioViewer) 与游戏素材目录。
+> **免责与版权说明**：本仓库仅包含制作器与内置播放器代码及开源社区整理的中文音效检索索引（`core/data/se_neon_labels.json`），**不包含**任何《偶像大师 闪耀色彩》游戏版权素材（背景、立绘、字体、音频、Spine）；使用时请自行准备本地游戏素材目录并通过 `--assets` / `STUDIO_ASSETS` 挂载。
 
 ---
 
 ## 核心优势
 
 ### 1. 尽可能还原 enza 原版コミュ体验
-- **真机 PIXI 舞台，所见即所得**：不另写简陋预览器，而是通过本地代理在 `/viewer/index.html?studioPreview=1` 零侵入注入舞台桥（`web/studio-stage-bridge.js`），直接驱动 [`ShinyScenarioViewer`](https://github.com/AsaHikari/ShinyScenarioViewer) 原版 PIXI 舞台——不改动 Viewer 核心文件，切帧 `<30ms` 实时响应。
-- **原版演出机制全覆盖**：支持舞台内 60fps 直接拖拽 Spine 立绘定位、原版多色及活动主题对话气泡框（`text_frame`）、原作同款半透明回忆/氛围叠加层（`fg` / `middleFg`，含泛黄 Sepia 与冷灰回想预设）、`TransCover` 原版字号双语底栏、隐 UI 与绿幕抠像。
+- **内置真机 PIXI 舞台，所见即所得**：内置基于 [`AsaHikari/ShinyScenarioViewer`](https://github.com/AsaHikari/ShinyScenarioViewer) 的原生 PIXI + Spine 渲染与播放引擎（位于 `viewer/`），切帧 `<30ms` 实时响应，编辑所见即播放所得。
+- **原版演出机制全覆盖**：
+  - 舞台内 60fps 水平拖拽 Spine 立绘（默认贴合原作 `Y = 640` 站位线与经典站位磁吸，按住 `Alt` 支持安全范围内上下微调）；
+  - **开场章节标题弹窗（Chapter Title Popup）**：1:1 原版左上角滑入扫光弹窗，支持 4 种原版分类图标（`idol` / `support` / `produce` / `after` True End）、检索官方 P/S 卡图或上传自定义方形小图、舞台一键试看，且导出与发布后原生自动弹出；
+  - 原版多色及活动主题对话气泡框（`text_frame`）、原作同款半透明回忆/氛围叠加层（`fg` / `middleFg`，含泛黄 Sepia 与冷灰回想预设）、`TransCover` 原版字号双语底栏、点击羽毛粒子特效、隐 UI 与绿幕抠像。
 - **贴合 enza 切图美学的导演台**：遵循原版珠光细线与斜切光泽按钮语言，采用「无遮挡实机舞台 + 舞台底单行操控条 + 常驻快编带 + 可折叠右侧精调坞」布局，并提供「昼光演出室 / 剧场夜幕」双皮肤切换。
 
 ### 2. 原生 MCP · AI Agent 协同友好
@@ -44,31 +47,31 @@
 
 ### 环境要求
 - **Node.js ≥ 22**（零外部 npm 依赖，无需 `npm install`）
-- 自备本地 [**AsaHikari/ShinyScenarioViewer**](https://github.com/AsaHikari/ShinyScenarioViewer) 目录与游戏素材
+- 自备本地游戏素材目录（包含字体、UI 图集、背景、Spine、音频等，放入 `viewer/assets/` 或通过 `--assets` / `STUDIO_ASSETS` 挂载）
 - 可选：`ffmpeg` 或安装了 `av`（PyAV）的 Python 3（仅用于非 `.m4a` 音频自动转码）
 
 ### 启动工作台
 
 ```bash
-# 指定本地 ShinyScenarioViewer 路径启动（默认端口 18897）
-node server.mjs --viewer /path/to/ShinyScenarioViewer-1.1
+# 挂载本地游戏素材目录直接启动（已内置播放器引擎，默认端口 18897）
+node server.mjs --assets /path/to/your-enza-assets
 
-# 如需叠加额外本地素材目录（例如背景/气泡框/回忆叠加层扩展目录）
+# 也可同时挂载多个素材目录，或继续指定外部 ShinyScenarioViewer 目录
 node server.mjs \
   --port 18897 \
-  --viewer /path/to/ShinyScenarioViewer-1.1 \
+  --assets /path/to/base-assets \
   --assets /path/to/extra-assets
 ```
 
-Windows 用户也可直接双击 `start-studio.bat`（默认探测同级 `../ShinyScenarioViewer-1.1`），启动后访问 `http://127.0.0.1:18897/`。
+Windows 用户也可直接双击 `start-studio.bat` 启动，随后访问 `http://127.0.0.1:18897/`。
 
 ### 环境变量
 
 | 变量名 | 说明 | 默认值 |
 | :--- | :--- | :--- |
 | `STUDIO_PORT` | HTTP 服务端口 / MCP SSE 通知端口 | `18897` |
-| `STUDIO_VIEWER` | `ShinyScenarioViewer` 目录路径 | `../ShinyScenarioViewer-1.1` |
-| `STUDIO_ASSETS` | 额外素材挂载目录（多路径用 `;` / `:` 分隔） | 空 |
+| `STUDIO_ASSETS` | 本地游戏素材挂载目录（多路径用 `;` / `:` 分隔） | 空（同时自动扫描 `viewer/assets/`） |
+| `STUDIO_VIEWER` | 可选：覆写为外部 `ShinyScenarioViewer` 目录 | `./viewer`（内置） |
 | `STUDIO_DATA` | 工程、快照与自制音频数据目录 | `./.data` |
 | `STUDIO_FFMPEG` | 自定义 `ffmpeg` 可执行文件路径 | `ffmpeg` |
 | `STUDIO_PYTHON` | 自定义含 PyAV 的 Python 可执行文件路径 | 自动探测 |
@@ -88,7 +91,7 @@ Windows 用户也可直接双击 `start-studio.bat`（默认探测同级 `../Shi
         "/path/to/shinycommu-maker/mcp.mjs"
       ],
       "env": {
-        "STUDIO_VIEWER": "/path/to/ShinyScenarioViewer-1.1",
+        "STUDIO_ASSETS": "/path/to/your-enza-assets",
         "STUDIO_PORT": "18897"
       }
     }
@@ -99,7 +102,7 @@ Windows 用户也可直接双击 `start-studio.bat`（默认探测同级 `../Shi
 ### 暴露的 9 个 MCP 工具
 1. `studio_list_projects`：列出已保存工程与分幕统计
 2. `studio_get_project`：按幕或分页读取工程元信息、媒体清单与带稳定 `uid` 的事件行
-3. `studio_search_assets`：检索 `bg` / `bgm` / `se` / `fg` / `text_frame` / `spine` / `spine_anims` / `anim_combos` / `still`
+3. `studio_search_assets`：检索 `bg` / `bgm` / `se` / `fg` / `text_frame` / `card_icon` / `spine` / `spine_anims` / `anim_combos` / `still`
 4. `studio_create_or_import`：新建工程，或无损导入官方 JSON / 旧版 `.scpack`
 5. `studio_mutate_rows`：按稳定 `uid` 原子批改（强制 `expectedRevision`、自动快照、支持 `dryRun`）
 6. `studio_attach_media`：本地单条/批量导入 `voice` / `bgm` / `se` 并绑定到目标 `uid`
@@ -127,6 +130,7 @@ shinycommu-maker/
 │   ├── delivery.mjs         # Viewer 发布与独立 ZIP 打包
 │   └── data/                # 中文 SE 听音检索词典
 ├── web/                     # 零构建原生前端界面
+├── viewer/                  # 内置 ShinyScenarioViewer 播放引擎（AGPL-3.0-only，不含游戏素材，详见 viewer/NOTICE.md）
 ├── docs/images/             # 实机宣传海报与界面截图
 └── test/                    # 核心、HTTP API 与 MCP 端到端测试
 ```
@@ -146,10 +150,10 @@ node --test test/core.test.mjs test/api.test.mjs test/mcp.test.mjs
 ## 致谢与特别感谢
 
 - **特别感谢《アイドルマスター シャイニーカラーズ》（シャニマス）**：本工具出于对原作独特的空气感和演出的喜爱而制作。
-- **[AsaHikari/ShinyScenarioViewer](https://github.com/AsaHikari/ShinyScenarioViewer)**：感谢作者打造了高还原度的 enza 剧情播放引擎，本项目以 `ShinyScenarioViewer` 为唯一渲染与播放真值。
+- **[AsaHikari/ShinyScenarioViewer](https://github.com/AsaHikari/ShinyScenarioViewer)**：感谢作者打造了高还原度的 enza 剧情播放引擎；本仓库在 `viewer/` 中内置并适配了其 `AGPL-3.0-only` 播放内核（改动清单见 [`viewer/NOTICE.md`](viewer/NOTICE.md)）。
 - **[youjiwu123/shinycolors-story-player-and-studio](https://github.com/youjiwu123/shinycolors-story-player-and-studio)**：感谢原版老项目在本地剧情播放、资源语义整理与 `.scpack` 制作工作流上的先行探索与启发。
 - **[ShinyColorsDB/ShinyColorsDB-EventViewer](https://github.com/ShinyColorsDB/ShinyColorsDB-EventViewer)** & **[biuuu/ShinyColors](https://github.com/biuuu/ShinyColors)**：感谢社区先驱在剧情解析与双语显示方案上的开源贡献。
 
 ## License
 
-[MIT](LICENSE)
+本项目因内置并适配了 `AsaHikari/ShinyScenarioViewer`（`AGPL-3.0-only`），整体采用 [**GNU Affero General Public License v3.0 only (`AGPL-3.0-only`)**](LICENSE) 开源（上游版权与修改说明详见 [`viewer/NOTICE.md`](viewer/NOTICE.md)）。游戏原始素材不属于本许可证授权范围，亦不包含在本仓库中。

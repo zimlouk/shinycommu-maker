@@ -630,44 +630,57 @@ button, select { cursor: pointer; }
 .stage-char-box {
   position: absolute;
   pointer-events: auto;
-  border: 1.5px dashed rgba(235, 56, 133, 0.32);
+  border: 1.5px dashed rgba(235, 56, 133, 0.28);
   border-radius: 8px;
   cursor: grab;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  user-select: none;
+  touch-action: none;
+  transition: border-color 120ms ease, background-color 120ms ease, box-shadow 120ms ease;
 }
 
 .stage-char-box:hover,
 .stage-char-box:focus-visible {
   border-style: solid;
   border-color: #eb3885;
-  background: rgba(235, 56, 133, 0.08);
+  background: rgba(235, 56, 133, 0.06);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.55);
 }
 
 .stage-char-box[data-active="true"] {
-  border-color: rgba(235, 56, 133, 0.62);
+  border-color: rgba(235, 56, 133, 0.58);
 }
 
 .stage-char-box[data-dragging="true"] {
   cursor: grabbing;
   border-style: solid;
   border-color: #1678c2;
-  background: rgba(22, 120, 194, 0.10);
+  background: rgba(22, 120, 194, 0.09);
+  box-shadow: 0 0 0 2px rgba(22, 120, 194, 0.22);
 }
 
 .stage-char-tag {
   position: absolute;
   left: 6px;
   top: 6px;
-  padding: 2px 8px;
+  padding: 2px 9px;
   border-radius: 999px;
-  border: 1.5px solid rgba(255, 255, 255, 0.85);
-  background: rgba(74, 62, 82, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: rgba(74, 62, 82, 0.84);
   color: #ffffff;
   font-family: var(--font-ui);
   font-size: 11px;
   font-weight: 700;
   white-space: nowrap;
   pointer-events: none;
+  box-shadow: 0 2px 6px rgba(40, 28, 52, 0.22);
+}
+
+.stage-char-box:hover .stage-char-tag {
+  background: rgba(223, 45, 124, 0.92);
+}
+
+.stage-char-box[data-dragging="true"] .stage-char-tag {
+  background: rgba(22, 120, 194, 0.94);
 }
 
 .stage-loading {
@@ -2153,6 +2166,86 @@ button, select { cursor: pointer; }
 }
 .toast[data-tone="error"] { background: var(--enza-err); }
 .toast[data-tone="ok"] { background: var(--enza-ok); }
+
+.popup-toggle-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--enza-ink);
+  cursor: pointer;
+}
+
+.popup-toggle-row input {
+  accent-color: var(--enza-pink);
+  width: 15px;
+  height: 15px;
+}
+
+.popup-icon-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border-radius: 9px;
+  background: var(--panel-tint);
+  border: 1px solid var(--enza-stroke-soft);
+}
+
+.popup-icon-preview {
+  width: 48px;
+  height: 48px;
+  flex: 0 0 48px;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--enza-stroke);
+  background: var(--frame-thumb-bg);
+  display: grid;
+  place-items: center;
+  font-size: 11px;
+  color: var(--enza-ink-muted);
+}
+
+.popup-icon-preview img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.popup-icon-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.popup-icon-label {
+  font-size: 11.5px;
+  color: var(--enza-ink-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.popup-icon-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.card-icon-card img {
+  aspect-ratio: 1 / 1;
+  object-fit: cover;
+}
+
+.combo-pill[data-active="true"] {
+  border-color: var(--enza-pink-border);
+  color: var(--enza-pink);
+  background: var(--enza-pink-soft);
+}
 
 .empty-hint {
   padding: 24px 14px;

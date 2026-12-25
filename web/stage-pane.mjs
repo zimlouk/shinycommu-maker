@@ -1,6 +1,34 @@
 import { computeStageStateAt, buildStartFromRowTracks } from '/core/scenario-model.mjs';
 import { audition, bgThumbUrl, mediaAudioUrl, resolveSpeakerMeta, textFrameUrl } from '/web/api.mjs';
 
+const ENZA_X_MIN = 120;
+const ENZA_X_MAX = 1016;
+const ENZA_Y_MIN = 620;
+const ENZA_Y_MAX = 780;
+const ENZA_X_SNAPS = [
+  { x: 284, label: '三人左' },
+  { x: 348, label: '双人左' },
+  { x: 568, label: '正中' },
+  { x: 788, label: '双人右' },
+  { x: 852, label: '三人右' },
+];
+const ENZA_SNAP_THRESHOLD = 12;
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, v));
+}
+
+function snapEnzaX(rawX, freeMove = false) {
+  const clamped = clamp(Math.round(rawX), ENZA_X_MIN, ENZA_X_MAX);
+  if (freeMove) return { x: clamped, snapLabel: '' };
+  for (const s of ENZA_X_SNAPS) {
+    if (Math.abs(clamped - s.x) <= ENZA_SNAP_THRESHOLD) {
+      return { x: s.x, snapLabel: s.label };
+    }
+  }
+  return { x: clamped, snapLabel: '' };
+}
+
 export function createStagePane(ctx) {
   const iframe = document.getElementById('stage-iframe');
   const overlay = document.getElementById('stage-overlay');
@@ -22,6 +50,8 @@ export function createStagePane(ctx) {
   let optHideUi = false;
   let optGreen = false;
   let stageCharacters = [];
+  let draggingCharLabel = null;
+  const overlayBoxes = new Map();
   let pendingSnapshot = null;
   let scrubTimer = null;
   const bgLabelCache = new Map();
@@ -46,6 +76,7 @@ export function createStagePane(ctx) {
 
   function syncOptions() {
     syncHudVisuals();
+    overlay.hidden = optHideUi;
     postToBridge({
       type: 'studio:setOptions',
       transCover: optTransCover,
@@ -98,7 +129,16 @@ export function createStagePane(ctx) {
       prefixCount: built.prefixCount,
       startFlatIndex: built.startFlatIndex,
       autoMode: optAuto,
+      chapterPopup: project.settings?.chapterPopup || null,
     });
+  }
+
+  function previewChapterPopup(chapterPopup) {
+    if (!bridgeReady) {
+      ctx.toast('舞台仍在加载中，请稍候', 'info');
+      return;
+    }
+    postToBridge({ type: 'studio:previewChapterPopup', chapterPopup });
   }
 
   function stopIfPlaying() {
@@ -113,12 +153,48 @@ export function createStagePane(ctx) {
     scheduleScrub({ immediate: true });
   }
 
+  function applyBoxGeometry(box, ch, currentRow, cast) {
+    const b = ch.bounds;
+    if (!b || b.width <= 0 || b.height <= 0) return false;
+    const clampedTop = Math.max(0, b.y);
+    const maxBottom = currentRow && (currentRow.text || currentRow.speaker) && currentRow.textFrame !== 'off' ? 452 : 636;
+    const clampedHeight = Math.max(80, Math.min(b.y + b.height, maxBottom) - clampedTop);
+    box.style.left = `${(Math.max(0, b.x) / 1136) * 100}%`;
+    box.style.top = `${(clampedTop / 640) * 100}%`;
+    box.style.width = `${(Math.min(b.width, 1136 - Math.max(0, b.x)) / 1136) * 100}%`;
+    box.style.height = `${(clampedHeight / 640) * 100}%`;
+    const castInfo = cast.find(c => c.charLabel === ch.charLabel);
+    const displayName = castInfo?.speaker || ch.charLabel;
+    const tag = box.querySelector('.stage-char-tag');
+    if (tag) tag.textContent = `✥ ${displayName} (${ch.x}, ${ch.y})`;
+    box.setAttribute('aria-label', `拖动或用方向键微调 ${displayName} 位置 (${ch.x}, ${ch.y})`);
+    return true;
+  }
+
   function renderOverlay() {
-    overlay.innerHTML = '';
-    if (playing || !stageCharacters.length) return;
+    if (playing || optHideUi || !stageCharacters.length) {
+      if (!draggingCharLabel) {
+        overlay.innerHTML = '';
+        overlayBoxes.clear();
+      }
+      return;
+    }
     const project = ctx.getProject();
     const currentRow = ctx.getSelectedRow();
     const cast = project?.cast || [];
+
+    // While user is actively dragging a character box, update existing box bounds in place
+    // so we NEVER destroy the DOM node holding pointer capture & drag listeners.
+    if (draggingCharLabel) {
+      for (const ch of stageCharacters) {
+        const existing = overlayBoxes.get(ch.charLabel);
+        if (existing) applyBoxGeometry(existing, ch, currentRow, cast);
+      }
+      return;
+    }
+
+    overlay.innerHTML = '';
+    overlayBoxes.clear();
 
     for (const ch of stageCharacters) {
       const b = ch.bounds;
@@ -127,76 +203,84 @@ export function createStagePane(ctx) {
       box.className = 'stage-char-box';
       box.tabIndex = 0;
       box.setAttribute('role', 'button');
-      box.setAttribute('aria-label', `拖动或用方向键微调 ${ch.charLabel} 位置 (${ch.x}, ${ch.y})`);
-      const clampedTop = Math.max(0, b.y);
-      const maxBottom = currentRow && (currentRow.text || currentRow.speaker) && currentRow.textFrame !== 'off' ? 452 : 636;
-      const clampedHeight = Math.max(80, Math.min(b.y + b.height, maxBottom) - clampedTop);
-      box.style.left = `${(Math.max(0, b.x) / 1136) * 100}%`;
-      box.style.top = `${(clampedTop / 640) * 100}%`;
-      box.style.width = `${(Math.min(b.width, 1136 - Math.max(0, b.x)) / 1136) * 100}%`;
-      box.style.height = `${(clampedHeight / 640) * 100}%`;
+      box.title = '左右拖动调整站位（自动磁吸经典位）· 按住 Alt 可上下微调 · 单击展开右侧精调 · 方向键微调';
       if (currentRow?.charLabel === ch.charLabel) box.dataset.active = 'true';
 
       const castInfo = cast.find(c => c.charLabel === ch.charLabel);
+      const displayName = castInfo?.speaker || ch.charLabel;
       const tag = document.createElement('span');
       tag.className = 'stage-char-tag';
-      tag.textContent = `${castInfo?.speaker || ch.charLabel} (${ch.x}, ${ch.y})`;
       box.appendChild(tag);
+      applyBoxGeometry(box, ch, currentRow, cast);
 
       box.addEventListener('pointerdown', ev => {
         if (ev.button !== 0) return;
         ev.preventDefault();
-        box.setPointerCapture(ev.pointerId);
+        ev.stopPropagation();
+        draggingCharLabel = ch.charLabel;
+        try { box.setPointerCapture(ev.pointerId); } catch (_) {}
         box.dataset.dragging = 'true';
         const frameRect = overlay.getBoundingClientRect();
         const startClientX = ev.clientX;
         const startClientY = ev.clientY;
         const origX = ch.x;
         const origY = ch.y;
+        const minY = Math.min(origY, ENZA_Y_MIN);
+        const maxY = Math.max(origY, ENZA_Y_MAX);
         const origScale = ch.scale || 1;
         let curX = origX;
         let curY = origY;
         let moved = false;
 
         dragHud.hidden = false;
-        dragHud.textContent = `${castInfo?.speaker || ch.charLabel} · X ${curX} · Y ${curY} · 缩放 ${origScale}`;
+        dragHud.textContent = `↔ ${displayName} · X ${curX} · Y ${curY}（按住 Alt 调上下）`;
 
         const onMove = moveEv => {
           const dx = ((moveEv.clientX - startClientX) / frameRect.width) * 1136;
           const dy = ((moveEv.clientY - startClientY) / frameRect.height) * 640;
-          if (Math.abs(dx) > 2 || Math.abs(dy) > 2) moved = true;
-          curX = Math.round(origX + dx);
-          curY = Math.round(origY + dy);
-          dragHud.textContent = `${castInfo?.speaker || ch.charLabel} · X ${curX} · Y ${curY} · 缩放 ${origScale}`;
+          const allowY = moveEv.altKey;
+          if (Math.abs(dx) > 2 || (allowY && Math.abs(dy) > 2)) moved = true;
+          const snapped = snapEnzaX(origX + dx, moveEv.shiftKey);
+          curX = snapped.x;
+          curY = allowY ? clamp(Math.round(origY + dy), minY, maxY) : origY;
+          const snapText = snapped.snapLabel ? ` [${snapped.snapLabel}]` : '';
+          const modeHint = allowY ? ' · Alt 上下微调' : '（按住 Alt 调上下）';
+          dragHud.textContent = `↔ ${displayName} · X ${curX}${snapText} · Y ${curY}${modeHint}`;
           postToBridge({ type: 'studio:previewCharPos', charLabel: ch.charLabel, x: curX, y: curY, scale: origScale });
         };
 
-        const onUp = () => {
-          box.removeEventListener('pointermove', onMove);
-          box.removeEventListener('pointerup', onUp);
-          box.removeEventListener('pointercancel', onUp);
+        const onUp = upEv => {
+          window.removeEventListener('pointermove', onMove);
+          window.removeEventListener('pointerup', onUp);
+          window.removeEventListener('pointercancel', onUp);
+          try { box.releasePointerCapture(upEv.pointerId); } catch (_) {}
           delete box.dataset.dragging;
+          draggingCharLabel = null;
           dragHud.hidden = true;
           if (moved) {
             ctx.commitCharacterTransform(ch.charLabel, { x: curX, y: curY });
           } else {
             ctx.focusCharacterEditor(ch.charLabel);
+            renderOverlay();
           }
         };
 
-        box.addEventListener('pointermove', onMove);
-        box.addEventListener('pointerup', onUp);
-        box.addEventListener('pointercancel', onUp);
+        window.addEventListener('pointermove', onMove);
+        window.addEventListener('pointerup', onUp);
+        window.addEventListener('pointercancel', onUp);
       });
 
       box.addEventListener('keydown', ev => {
         const step = ev.shiftKey ? 20 : 5;
-        let dx = 0;
-        let dy = 0;
-        if (ev.key === 'ArrowLeft') dx = -step;
-        else if (ev.key === 'ArrowRight') dx = step;
-        else if (ev.key === 'ArrowUp') dy = -step;
-        else if (ev.key === 'ArrowDown') dy = step;
+        let nextX = ch.x;
+        let nextY = ch.y;
+        const minY = Math.min(ch.y, ENZA_Y_MIN);
+        const maxY = Math.max(ch.y, ENZA_Y_MAX);
+        if (ev.key === 'ArrowLeft') nextX = clamp(ch.x - step, ENZA_X_MIN, ENZA_X_MAX);
+        else if (ev.key === 'ArrowRight') nextX = clamp(ch.x + step, ENZA_X_MIN, ENZA_X_MAX);
+        else if (ev.key === 'ArrowUp') nextY = clamp(ch.y - step, minY, maxY);
+        else if (ev.key === 'ArrowDown') nextY = clamp(ch.y + step, minY, maxY);
+        else if (ev.key === '0' || ev.key === 'Home') { nextX = 568; nextY = 640; }
         else if (ev.key === 'Enter' || ev.key === ' ') {
           ev.preventDefault();
           ctx.focusCharacterEditor(ch.charLabel);
@@ -205,9 +289,10 @@ export function createStagePane(ctx) {
           return;
         }
         ev.preventDefault();
-        ctx.commitCharacterTransform(ch.charLabel, { x: ch.x + dx, y: ch.y + dy });
+        ctx.commitCharacterTransform(ch.charLabel, { x: nextX, y: nextY });
       });
 
+      overlayBoxes.set(ch.charLabel, box);
       overlay.appendChild(box);
     }
   }
@@ -382,6 +467,7 @@ export function createStagePane(ctx) {
     scheduleScrub,
     togglePlay,
     stopIfPlaying,
+    previewChapterPopup,
     isPlaying: () => playing,
     cacheLabels: ({ bg = [], bgm = [] }) => {
       for (const item of bg) bgLabelCache.set(item.id, item.zhLabel);

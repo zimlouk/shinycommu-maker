@@ -11,20 +11,21 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STUDIO_DIR = path.resolve(__dirname, '..');
 const MCP_SCRIPT = path.join(STUDIO_DIR, 'mcp.mjs');
 const WORKSPACE_DIR = path.resolve(STUDIO_DIR, '..', '..');
-const DEFAULT_VIEWER_DIR = path.resolve(STUDIO_DIR, '..', 'ShinyScenarioViewer-1.1');
+const DEFAULT_VIEWER_DIR = path.join(STUDIO_DIR, 'viewer');
+const LEGACY_ASSETS_DIR = path.resolve(STUDIO_DIR, '..', 'ShinyScenarioViewer-1.1', 'assets');
 const MANO_SCPACK = path.join(WORKSPACE_DIR, 'tools', 'shinycolors-story-player-and-studio-main', 'projects_workspace', 'mano_seiseki_broadcast.scpack');
 
 async function resolveTestViewerDir(tmpDir) {
-  if (await stat(path.join(DEFAULT_VIEWER_DIR, 'index.html')).catch(() => null)) {
-    return { viewerDir: DEFAULT_VIEWER_DIR, hasRealAssets: true };
+  const hasRealAssets = Boolean(await stat(path.join(LEGACY_ASSETS_DIR, 'images', 'event', 'bg')).catch(() => null));
+  if (hasRealAssets && await stat(path.join(DEFAULT_VIEWER_DIR, 'index.html')).catch(() => null)) {
+    return { viewerDir: DEFAULT_VIEWER_DIR, extraAssets: [], hasRealAssets: true };
   }
-  const mockViewer = path.join(tmpDir, 'mock-viewer');
-  await mkdir(path.join(mockViewer, 'assets', 'images', 'event', 'bg'), { recursive: true });
-  await mkdir(path.join(mockViewer, 'assets', 'sounds', 'se', 'event'), { recursive: true });
-  await writeFile(path.join(mockViewer, 'index.html'), '<!doctype html><html><body>mock viewer</body></html>', 'utf8');
-  await writeFile(path.join(mockViewer, 'assets', 'images', 'event', 'bg', '00001.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
-  await writeFile(path.join(mockViewer, 'assets', 'sounds', 'se', 'event', '0182.m4a'), Buffer.from('00000018667479704d344120', 'hex'));
-  return { viewerDir: mockViewer, hasRealAssets: false };
+  const mockAssets = path.join(tmpDir, 'mock-assets');
+  await mkdir(path.join(mockAssets, 'images', 'event', 'bg'), { recursive: true });
+  await mkdir(path.join(mockAssets, 'sounds', 'se', 'event'), { recursive: true });
+  await writeFile(path.join(mockAssets, 'images', 'event', 'bg', '00001.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  await writeFile(path.join(mockAssets, 'sounds', 'se', 'event', '0182.m4a'), Buffer.from('00000018667479704d344120', 'hex'));
+  return { viewerDir: DEFAULT_VIEWER_DIR, extraAssets: [mockAssets], hasRealAssets: false };
 }
 
 class McpTestClient {
@@ -82,13 +83,15 @@ class McpTestClient {
 
 test('MCP stdio server: full lifecycle, conflict guard, snapshot restore, export, and SSE bridge to HTTP server', async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sc-studio-mcp-'));
-  const { viewerDir, hasRealAssets } = await resolveTestViewerDir(tmpDir);
-  const { server } = createStudioServer({ dataDir: tmpDir, viewerDir });
+  const { viewerDir, extraAssets, hasRealAssets } = await resolveTestViewerDir(tmpDir);
+  const { server } = createStudioServer({ dataDir: tmpDir, viewerDir, extraAssets });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
 
-  const proc = spawn(process.execPath, [MCP_SCRIPT, '--data', tmpDir, '--viewer', viewerDir, '--http-port', String(port)], {
+  const mcpArgs = [MCP_SCRIPT, '--data', tmpDir, '--viewer', viewerDir, '--http-port', String(port)];
+  for (const a of extraAssets) mcpArgs.push('--assets', a);
+  const proc = spawn(process.execPath, mcpArgs, {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const client = new McpTestClient(proc);
@@ -142,8 +145,11 @@ test('MCP stdio server: full lifecycle, conflict guard, snapshot restore, export
     const applied = await client.callTool('studio_mutate_rows', {
       projectId: 'mcp_story',
       expectedRevision: 1,
-      reason: 'MCP 写入首句',
-      operations: [{ op: 'update', uid: uid0, patch: { bg: '00003', speaker: '真乃', text: 'おはようございます。', text_cn: '早上好' } }],
+      reason: 'MCP 写入首句与章节弹窗',
+      operations: [
+        { op: 'update', uid: uid0, patch: { bg: '00003', speaker: '真乃', text: 'おはようございます。', text_cn: '早上好' } },
+        { op: 'update_settings', patch: { chapterPopup: { enabled: true, name: '朝の挨拶', catIcon: 'idol' } } },
+      ],
     });
     assert.equal(applied.isError, false);
     assert.equal(applied.data.revision, 2);
@@ -176,6 +182,7 @@ test('MCP stdio server: full lifecycle, conflict guard, snapshot restore, export
     assert.equal(deliveredJson.isError, false);
     const parsedOut = JSON.parse(await readFile(outJson, 'utf8'));
     assert.equal(parsedOut[0].text, 'おはようございます');
+    assert.equal(parsedOut[0].chapterPopup?.name, '朝の挨拶');
 
     const deliveredZip = await client.callTool('studio_deliver', { projectId: 'mcp_story', target: 'export_zip', outputPath: outZip });
     assert.equal(deliveredZip.isError, false);

@@ -1,7 +1,7 @@
 'use strict';
 
-// Zero-invasion live stage bridge injected ONLY by ShinyColors Studio's /viewer/ proxy
-// when ?studioPreview=1 is present. Drives ShinyScenarioViewer-1.1's authentic PIXI layers
+// Zero-invasion live stage bridge injected ONLY by ShinyCommu Maker's /viewer/ proxy
+// when ?studioPreview=1 is present. Drives bundled viewer/'s authentic PIXI layers
 // for both instant single-row scrubbing (<30ms), 60fps direct character dragging,
 // and authentic live playback from any row.
 (function () {
@@ -16,12 +16,16 @@
   let mode = 'idle'; // 'idle' | 'scrub' | 'play'
   let loadQueue = Promise.resolve();
   let snapshotSeq = 0;
+  let playSeq = 0;
   let playPrefixCount = 0;
   let playStartFlatIndex = 0;
   let activeUiHidden = false;
   let activeGreenScreen = false;
   let activeTransCover = ['on', '1', 'true'].includes(String(params.get('transCover') || 'on').toLowerCase());
   let lastCoverText = '';
+  let boundTapListeners = [];
+  let activePopup = null;
+  let popupSeq = 0;
 
   function post(type, payload = {}) {
     if (window.parent && window.parent !== window) {
@@ -137,6 +141,13 @@
   }
 
   function resetAdvPlayer() {
+    const view = app?.view;
+    if (view && boundTapListeners.length) {
+      for (const { type, fn, opts } of boundTapListeners) {
+        try { view.removeEventListener(type, fn, opts); } catch (_) {}
+      }
+      boundTapListeners = [];
+    }
     if (advPlayer) {
       try { advPlayer.soundController?.removeAll(); } catch (_) {}
       try { advPlayer._characterStage?.reset(); } catch (_) {}
@@ -146,7 +157,21 @@
       }
       advPlayer = null;
     }
-    advPlayer = new AdvPlayer(app, volumeConfig);
+    // Capture AdvPlayer's global canvas tap listener so repeated scrubs never leak stacked listeners
+    if (view) {
+      const origAdd = view.addEventListener.bind(view);
+      view.addEventListener = (type, fn, opts) => {
+        if (type === 'pointerdown') boundTapListeners.push({ type, fn, opts });
+        return origAdd(type, fn, opts);
+      };
+      try {
+        advPlayer = new AdvPlayer(app, volumeConfig);
+      } finally {
+        view.addEventListener = origAdd;
+      }
+    } else {
+      advPlayer = new AdvPlayer(app, volumeConfig);
+    }
     app.stage.addChild(advPlayer.stageObj);
     applyVisualFlags();
     return advPlayer;
@@ -212,6 +237,7 @@
 
   async function renderSnapshot(snapshot) {
     if (!ready || !snapshot) return;
+    playSeq += 1;
     const seq = ++snapshotSeq;
     mode = 'scrub';
     const rawTracks = [];
@@ -267,7 +293,9 @@
     rawTracks.push(finalTrack);
 
     const converted = converter.convertResourcePaths(rawTracks);
-    const urls = converter.extractResourceList(converted).filter(u => !/\.(?:mp4|m4a)$/i.test(u));
+    const urls = converter.extractResourceList(converted).filter(
+      u => !/\.(?:mp4|m4a)$/i.test(u) && !/\/(?:icon_circle_l|log_text_frame)\//i.test(u)
+    );
     await ensureLoaded(urls);
     if (seq !== snapshotSeq) return; // superseded by newer scrub request
 
@@ -333,8 +361,71 @@
     post('studio:scrubDone', { flatIndex: snapshot.flatIndex, uid: snapshot.uid });
   }
 
-  async function playFrom({ tracks, prefixCount = 0, startFlatIndex = 0, autoMode = false }) {
+  function resolveBridgePopupIconUrl(meta) {
+    if (!meta) return null;
+    if (meta.iconAsset) {
+      const clean = String(meta.iconAsset).replace(/^\/+/, '');
+      if (/^assets\//i.test(clean)) return `./${clean}`;
+      return `${ASSET_PATH}/${clean}`;
+    }
+    if (meta.cardId && typeof buildCardIconUrl === 'function') {
+      return buildCardIconUrl(meta.cardId);
+    }
+    return null;
+  }
+
+  function killTweensTree(node) {
+    if (!node || typeof gsap === 'undefined') return;
+    gsap.killTweensOf(node);
+    if (node.scale) gsap.killTweensOf(node.scale);
+    if (Array.isArray(node.children)) {
+      for (let i = 0; i < node.children.length; i += 1) killTweensTree(node.children[i]);
+    }
+  }
+
+  function clearActivePopup() {
+    if (!activePopup) return;
+    const p = activePopup;
+    activePopup = null;
+    try {
+      killTweensTree(p);
+      if (p.stageObj?.parent) p.stageObj.parent.removeChild(p.stageObj);
+      p.destroy();
+    } catch (_) {}
+  }
+
+  async function showChapterPopup(meta) {
+    if (!ready || !app || !meta || !meta.name || typeof EventTitlePopup !== 'function') return;
+    const seq = ++popupSeq;
+    clearActivePopup();
+    const iconUrl = resolveBridgePopupIconUrl(meta);
+    if (iconUrl) {
+      try { await ensureLoaded([iconUrl]); } catch (_) {}
+      if (seq !== popupSeq) return;
+    }
+    const popup = new EventTitlePopup({
+      app,
+      cardIconUrl: iconUrl,
+      eventName: String(meta.name).trim(),
+      eventType: meta.catIcon || 'idol',
+    });
+    activePopup = popup;
+    app.stage.addChild(popup.stageObj);
+    app.stage.setChildIndex(popup.stageObj, app.stage.children.length - 1);
+    post('studio:popupShown', { name: meta.name, catIcon: meta.catIcon || 'idol' });
+    popup.show().then(() => {
+      if (activePopup === popup) activePopup = null;
+      try {
+        if (popup.stageObj?.parent) popup.stageObj.parent.removeChild(popup.stageObj);
+        popup.destroy();
+      } catch (_) {}
+      post('studio:popupDone', {});
+    });
+  }
+
+  async function playFrom({ tracks, prefixCount = 0, startFlatIndex = 0, autoMode = false, chapterPopup = null }) {
     if (!ready || !Array.isArray(tracks) || !tracks.length) return;
+    const myPlaySeq = ++playSeq;
     snapshotSeq += 1;
     mode = 'play';
     lastCoverText = '';
@@ -345,9 +436,11 @@
     const movieUrls = new Set(converted.flatMap(t => [t.movie, t.gameEventCommunicationMovie]).filter(Boolean));
     const urls = converter.extractResourceList(converted).filter(u => !movieUrls.has(u));
     await ensureLoaded(urls);
+    if (myPlaySeq !== playSeq || mode !== 'play') return;
 
     const player = resetAdvPlayer();
     player.once('end', () => {
+      if (myPlaySeq !== playSeq) return;
       mode = 'idle';
       post('studio:playEnd', {});
     });
@@ -367,11 +460,17 @@
       player._onControl(CONTROL_PRESETS.AUTO);
     }
     applyVisualFlags();
+    if (startFlatIndex === 0 && chapterPopup?.enabled && chapterPopup?.name) {
+      showChapterPopup(chapterPopup).catch(() => {});
+    }
     post('studio:playStarted', { startFlatIndex, autoMode });
   }
 
   function stopPlayback() {
+    playSeq += 1;
+    popupSeq += 1;
     mode = 'idle';
+    clearActivePopup();
     if (advPlayer) {
       try { advPlayer.soundController?.removeAll(); } catch (_) {}
       advPlayer.pause();
@@ -391,6 +490,8 @@
       playFrom(msg).catch(err => post('studio:error', { error: err.message }));
     } else if (msg.type === 'studio:stop') {
       stopPlayback();
+    } else if (msg.type === 'studio:previewChapterPopup') {
+      showChapterPopup(msg.chapterPopup).catch(err => post('studio:error', { error: err.message }));
     } else if (msg.type === 'studio:setOptions') {
       if (msg.transCover !== undefined) activeTransCover = Boolean(msg.transCover);
       if (msg.hideUI !== undefined) activeUiHidden = Boolean(msg.hideUI);
@@ -423,8 +524,11 @@
     await ensureCoreAssets();
 
     app.ticker.add(delta => {
-      if (advPlayer && mode === 'play') {
+      if (!advPlayer) return;
+      if (mode === 'play') {
         advPlayer.update(delta);
+      } else {
+        advPlayer._tapEffectLayer?.update(delta);
       }
     });
 

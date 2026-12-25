@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { createStudioRuntime } from '../core/runtime.mjs';
 import { ConflictError } from '../core/project-store.mjs';
 import { applyMutations, computeStageStateAt, flattenRows } from '../core/scenario-model.mjs';
-import { createProject, upgradeProject, viewerRows } from '../core/schema.mjs';
+import { createProject, importScenario, upgradeProject, viewerRows } from '../core/schema.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STUDIO_DIR = path.resolve(__dirname, '..');
@@ -192,6 +192,59 @@ test('Benchmark 2: Lossless import of proj_mwqs36s3.scpack (七草さんちの�
     assert.ok(entryNames.some(n => n.startsWith('assets/sounds/se/event/studio/proj_mwqs36s3/')));
     assert.equal(entryNames.filter(n => n.startsWith('assets/sounds/bgm/studio/proj_mwqs36s3/')).length, 8);
     assert.ok(entryNames.filter(n => n.startsWith('assets/sounds/voice/events/studio/proj_mwqs36s3/')).length >= 130);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Chapter Title Popup round-trips cleanly through settings, viewerRows, importScenario, and ZIP export', async () => {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sc-studio-popup-'));
+  try {
+    const rt = createStudioRuntime({ dataDir: tmpDir });
+    // Default viewerDir must resolve to bundled viewer/
+    assert.equal(path.basename(rt.viewerDir), 'viewer');
+    assert.ok(await stat(path.join(rt.viewerDir, 'scripts', 'EventTitlePopup.js')));
+
+    const iconDir = path.join(tmpDir, 'media', 'popup', 'popup_demo');
+    await mkdir(iconDir, { recursive: true });
+    await writeFile(path.join(iconDir, 'cover.png'), Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+
+    const created = await rt.createAndSaveProject({ id: 'popup_demo', title: '秋香る' });
+    const uid0 = created.acts[0].rows[0].uid;
+    const mutated = await rt.mutateProject('popup_demo', {
+      expectedRevision: 1,
+      reason: '配置章节弹窗',
+      operations: [
+        { op: 'update', uid: uid0, patch: { speaker: '真乃', text: 'こんにちは' } },
+        {
+          op: 'update_settings',
+          patch: {
+            chapterPopup: {
+              enabled: true,
+              name: '秋香る',
+              catIcon: 'after',
+              iconAsset: 'images/studio-popup/popup_demo/cover.png',
+            },
+          },
+        },
+      ],
+    });
+    const rows = viewerRows(mutated.project);
+    assert.equal(rows[0].chapterPopup?.name, '秋香る');
+    assert.equal(rows[0].chapterPopup?.catIcon, 'after');
+    assert.equal(rows[0].chapterPopup?.iconAsset, 'images/studio-popup/popup_demo/cover.png');
+
+    // Re-importing exported JSON lifts chapterPopup back into settings cleanly
+    const reimported = importScenario(rows, { title: '秋香る' });
+    assert.equal(reimported.settings.chapterPopup.enabled, true);
+    assert.equal(reimported.settings.chapterPopup.name, '秋香る');
+    assert.equal(reimported.settings.chapterPopup.catIcon, 'after');
+    assert.equal(reimported.acts[0].rows[0].chapterPopup, undefined);
+
+    // ZIP packing automatically includes custom popup icon
+    const { entryNames } = await rt.exportZip(mutated.project);
+    assert.ok(entryNames.includes('assets/images/studio-popup/popup_demo/cover.png'));
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }

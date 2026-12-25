@@ -95,13 +95,31 @@ export function createAct(number, rows = [{}], name = `第 ${number} 幕`, id = 
   return { id, name, rows: normalizedRows };
 }
 
-export function defaultSettings(overrides = {}) {
+export const CHAPTER_POPUP_TYPES = ['idol', 'support', 'produce', 'after'];
+
+export function normalizeChapterPopup(raw) {
+  if (!isPlainObject(raw)) {
+    return { enabled: false, name: '', catIcon: 'idol', cardId: '', iconAsset: '' };
+  }
+  const catIcon = CHAPTER_POPUP_TYPES.includes(raw.catIcon) ? raw.catIcon : 'idol';
   return {
+    enabled: Boolean(raw.enabled),
+    name: String(raw.name || '').trim().slice(0, 80),
+    catIcon,
+    cardId: String(raw.cardId || '').trim().slice(0, 64),
+    iconAsset: String(raw.iconAsset || '').trim().replace(/^\/+/, '').slice(0, 200),
+  };
+}
+
+export function defaultSettings(overrides = {}) {
+  const merged = {
     previewMode: 'transCover',
     timingMode: 'standard',
     viewerAutoBaseWaitMs: VIEWER_AUTO_BASE_WAIT_MS,
     ...overrides,
   };
+  merged.chapterPopup = normalizeChapterPopup(overrides?.chapterPopup);
+  return merged;
 }
 
 export function defaultMedia(overrides = {}) {
@@ -235,10 +253,19 @@ export function importScenario(value, titleOrOpts = '导入剧情') {
     throw new Error('剧情 JSON 必须是非空的事件行数组');
   }
   const opts = typeof titleOrOpts === 'string' ? { title: titleOrOpts } : (titleOrOpts || {});
+  const cloned = structuredClone(value);
+  let liftedPopup = null;
+  for (const row of cloned) {
+    if (isPlainObject(row.chapterPopup) && row.chapterPopup.name && !liftedPopup) {
+      liftedPopup = normalizeChapterPopup({ enabled: true, ...row.chapterPopup });
+    }
+    delete row.chapterPopup;
+  }
   return createProject({
     id: opts.id,
     title: opts.title || '导入剧情',
-    rows: structuredClone(value),
+    settings: liftedPopup ? { chapterPopup: liftedPopup } : undefined,
+    rows: cloned,
   });
 }
 
@@ -267,7 +294,20 @@ export function cleanTrackForViewer(row) {
 
 export function viewerRows(project) {
   const valid = validateProject(project);
-  return valid.acts.flatMap(act => act.rows.map(cleanTrackForViewer));
+  const rows = valid.acts.flatMap(act => act.rows.map(cleanTrackForViewer));
+  const popup = normalizeChapterPopup(valid.settings?.chapterPopup);
+  if (popup.enabled && popup.name && rows.length) {
+    rows[0] = {
+      chapterPopup: {
+        name: popup.name,
+        catIcon: popup.catIcon,
+        ...(popup.cardId ? { cardId: popup.cardId } : {}),
+        ...(popup.iconAsset ? { iconAsset: popup.iconAsset } : {}),
+      },
+      ...rows[0],
+    };
+  }
+  return rows;
 }
 
 export function validateViewerRows(rows) {

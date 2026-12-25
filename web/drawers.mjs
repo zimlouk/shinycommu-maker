@@ -860,6 +860,178 @@ export function createDrawers(ctx) {
     await loadPage(true);
   }
 
+  // ── 3e. Card Icon Picker for Chapter Title Popup ───────────
+  function openCardIconPicker() {
+    openDrawer('章节弹窗', '选择开场章节弹窗卡图', '支持按偶像名/卡号检索、无限滚动浏览，或直接上传自定义方形小图');
+    const toolbar = document.createElement('div');
+    toolbar.className = 'drawer-toolbar';
+    toolbar.innerHTML = `
+      <input type="search" placeholder="搜偶像名（如 真乃 / にちか / めぐる / 円香）或卡号…">
+      <select class="enza-select">
+        <option value="all">全部分类</option>
+      </select>
+      <label class="enza-btn-pink compact" style="cursor:pointer">
+        上传自定义小图
+        <input type="file" accept="image/png,image/jpeg,image/webp" hidden>
+      </label>
+      <span class="drawer-count-hint" style="font-size:11px;color:var(--enza-ink-muted)"></span>
+    `;
+    const grid = document.createElement('div');
+    grid.className = 'bg-grid card-icon-grid';
+    drawerBody.append(toolbar, grid);
+
+    const searchInp = toolbar.querySelector('input[type="search"]');
+    const catSel = toolbar.querySelector('select');
+    const fileInp = toolbar.querySelector('input[type="file"]');
+    const countHint = toolbar.querySelector('.drawer-count-hint');
+
+    fileInp.addEventListener('change', async () => {
+      const file = fileInp.files?.[0];
+      const project = ctx.getProject();
+      if (!file || !project) return;
+      try {
+        const res = await api.uploadPopupIcon(project.id, file);
+        const cur = project.settings?.chapterPopup || {};
+        ctx.updateChapterPopup({
+          enabled: true,
+          name: cur.name || project.title || 'Chapter 1',
+          cardId: '',
+          iconAsset: res.iconAsset,
+        }, '上传章节弹窗自定义图标');
+        ctx.toast(`已上传并应用弹窗图标：${file.name}`, 'ok');
+        closeDrawer();
+        setTimeout(() => ctx.previewChapterPopup(), 120);
+      } catch (err) {
+        ctx.toast(`上传失败：${err.message}`, 'error');
+      } finally {
+        fileInp.value = '';
+      }
+    });
+
+    const PAGE_SIZE = 48;
+    let total = 0;
+    let loaded = 0;
+    let loading = false;
+    let querySeq = 0;
+    let categoriesPopulated = false;
+    const footer = document.createElement('div');
+    footer.className = 'drawer-load-more';
+
+    function updateHint() {
+      countHint.textContent = total ? `已加载 ${loaded} / ${total} 张（继续下拉自动加载）` : '';
+    }
+
+    function appendItems(items) {
+      const curPopup = ctx.getProject()?.settings?.chapterPopup || {};
+      const frag = document.createDocumentFragment();
+      for (const item of items) {
+        const card = document.createElement('div');
+        card.className = 'bg-card card-icon-card';
+        if (curPopup.iconAsset === item.iconAsset || (curPopup.cardId && curPopup.cardId === item.id)) {
+          card.dataset.active = 'true';
+        }
+        card.innerHTML = `
+          <img src="${item.thumbUrl}" alt="${escapeHtml(item.zhLabel)}" loading="lazy">
+          <div class="bg-card-meta">
+            <div class="bg-card-title">${escapeHtml(item.zhLabel)}</div>
+            <div class="bg-card-sub">${escapeHtml(item.groupLabel || item.group)}</div>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          const project = ctx.getProject();
+          const cur = project?.settings?.chapterPopup || {};
+          ctx.updateChapterPopup({
+            enabled: true,
+            name: cur.name || project?.title || 'Chapter 1',
+            cardId: item.id,
+            iconAsset: item.iconAsset,
+          }, `选择章节弹窗卡图 ${item.id}`);
+          closeDrawer();
+          setTimeout(() => ctx.previewChapterPopup(), 120);
+        });
+        frag.appendChild(card);
+      }
+      grid.appendChild(frag);
+    }
+
+    function renderFooter() {
+      footer.innerHTML = '';
+      if (loaded < total) {
+        const remaining = total - loaded;
+        const moreBtn = document.createElement('button');
+        moreBtn.type = 'button';
+        moreBtn.className = 'enza-btn compact';
+        moreBtn.textContent = `继续加载（剩余 ${remaining} 张）`;
+        moreBtn.addEventListener('click', () => loadPage(false));
+        footer.appendChild(moreBtn);
+      } else if (total > 0) {
+        footer.innerHTML = `<span class="drawer-end-hint">已展示全部 ${total} 张卡图</span>`;
+      }
+    }
+
+    async function loadPage(reset = false) {
+      if (loading && !reset) return;
+      const seq = reset ? ++querySeq : querySeq;
+      loading = true;
+      if (reset) {
+        loaded = 0;
+        total = 0;
+        grid.innerHTML = '<div class="empty-hint">正在扫描卡图库…</div>';
+        footer.innerHTML = '';
+      }
+      try {
+        const res = await api.searchAssets({
+          type: 'card_icon',
+          query: searchInp.value.trim(),
+          category: catSel.value,
+          limit: PAGE_SIZE,
+          offset: loaded,
+        });
+        if (seq !== querySeq) return;
+        if (!categoriesPopulated && Array.isArray(res.categoryMeta) && res.categoryMeta.length) {
+          categoriesPopulated = true;
+          const prev = catSel.value;
+          catSel.innerHTML = `<option value="all">全部分类 (${res.totalAll || res.total})</option>` +
+            res.categoryMeta.map(c => `<option value="${escapeHtml(c.id)}">${escapeHtml(c.label)} (${c.count})</option>`).join('');
+          if ([...catSel.options].some(o => o.value === prev)) catSel.value = prev;
+        }
+        total = res.total || 0;
+        if (reset) grid.innerHTML = '';
+        if (!total) {
+          grid.innerHTML = '<div class="empty-hint">未找到本地卡图素材，可直接点击右上角「上传自定义小图」</div>';
+          updateHint();
+          renderFooter();
+          return;
+        }
+        appendItems(res.items || []);
+        loaded += (res.items || []).length;
+        updateHint();
+        renderFooter();
+        if (!footer.isConnected) drawerBody.appendChild(footer);
+        if (!activeObserver && typeof IntersectionObserver !== 'undefined') {
+          activeObserver = new IntersectionObserver(entries => {
+            if (entries.some(e => e.isIntersecting) && loaded < total && !loading) loadPage(false);
+          }, { root: drawerBody, rootMargin: '220px' });
+          activeObserver.observe(footer);
+        }
+      } catch (err) {
+        if (seq !== querySeq) return;
+        if (reset) renderDrawerError(grid, err, () => loadPage(true));
+      } finally {
+        if (seq === querySeq) loading = false;
+      }
+    }
+
+    const reload = () => loadPage(true);
+    let debounceTimer = null;
+    searchInp.addEventListener('input', () => {
+      clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(reload, 150);
+    });
+    catSel.addEventListener('change', reload);
+    loadPage(true);
+  }
+
   // ── 4. Lint Health Drawer ──────────────────────────────────
   async function openLintDrawer() {
     openDrawer('质量巡检', '剧情质量巡检', '检测缺失资源、整轨偏移、退场残留、句尾句号与口型风险');
@@ -1126,6 +1298,7 @@ export function createDrawers(ctx) {
       if (type === 'spine') return openSpinePicker();
       if (type === 'text_frame') return openTextFramePicker();
       if (type === 'fg' || type === 'middleFg') return openFgPicker();
+      if (type === 'card_icon') return openCardIconPicker();
     },
     openLintDrawer,
     openSnapshotsDrawer,

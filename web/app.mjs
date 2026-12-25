@@ -442,6 +442,24 @@ const ctx = {
     );
   },
 
+  updateChapterPopup: (patch, label = '更新章节弹窗') => {
+    if (!state.project) return;
+    const current = state.project.settings?.chapterPopup || { enabled: false, name: '', catIcon: 'idol', cardId: '', iconAsset: '' };
+    const nextPopup = { ...current, ...patch };
+    commitMutation([{ op: 'update_settings', patch: { chapterPopup: nextPopup } }], label);
+  },
+
+  previewChapterPopup: () => {
+    if (!state.project) return;
+    const cur = state.project.settings?.chapterPopup || {};
+    const name = String(cur.name || state.project.title || '').trim();
+    if (!name) {
+      toast('请先填写章节标题再试看弹窗', 'error');
+      return;
+    }
+    stagePane.previewChapterPopup({ ...cur, enabled: true, name });
+  },
+
   openPicker: type => drawers.openPicker(type),
   cacheAssetLabels: labels => stagePane.cacheLabels(labels),
 };

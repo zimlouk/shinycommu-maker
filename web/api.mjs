@@ -105,6 +105,19 @@ export function textFrameUrl(frameId) {
   return `/viewer/assets/images/event/text_frame/${encodeURIComponent(String(frameId))}.png`;
 }
 
+export function popupIconUrl(popup) {
+  if (!popup) return '';
+  if (popup.iconAsset) {
+    const clean = String(popup.iconAsset).replace(/^\/+/, '').replace(/^assets\//i, '');
+    return `/viewer/assets/${clean.split('/').map(encodeURIComponent).join('/')}`;
+  }
+  if (popup.cardId) {
+    const folder = String(popup.cardId).startsWith('2') ? 'support_idols' : 'idols';
+    return `/viewer/assets/images/content/${folder}/icon/${encodeURIComponent(String(popup.cardId))}.png`;
+  }
+  return '';
+}
+
 export function mediaAudioUrl(kind, id) {
   if (!id || ['off', 'fade_out', 'pause', 'resume', 'on'].includes(id)) return '';
   const encoded = String(id).split('/').map(encodeURIComponent).join('/');
@@ -205,6 +218,15 @@ export const api = {
       body: file,
     });
   },
+  uploadPopupIcon: (projectId, file) =>
+    request(`/api/studio/projects/${encodeURIComponent(projectId)}/popup-icon`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(file.name || 'popup-icon.png'),
+      },
+      body: file,
+    }),
   publish: (project, previewMode = 'transCover') =>
     request(`/api/studio/projects/${encodeURIComponent(project.id)}/publish`, {
       method: 'POST',

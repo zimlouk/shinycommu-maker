@@ -1,11 +1,13 @@
 import {
   VIEWER_AUTO_BASE_WAIT_MS,
   cleanTrackForViewer,
+  defaultSettings,
   dialogue,
   ensureRowUid,
   japanese,
   chinese,
   newUid,
+  normalizeChapterPopup,
   validateProject,
 } from './schema.mjs';
 
@@ -90,7 +92,14 @@ export function applyMutations(project, operations) {
       }
       case 'update_settings': {
         if (!op.patch || typeof op.patch !== 'object') throw new Error('settings patch 无效');
-        next.settings = { ...next.settings, ...op.patch };
+        const merged = { ...next.settings, ...op.patch };
+        if (op.patch.chapterPopup !== undefined) {
+          merged.chapterPopup = normalizeChapterPopup({
+            ...(next.settings?.chapterPopup || {}),
+            ...(op.patch.chapterPopup || {}),
+          });
+        }
+        next.settings = defaultSettings(merged);
         break;
       }
       case 'upsert_cast': {

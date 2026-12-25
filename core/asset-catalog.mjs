@@ -10,6 +10,68 @@ const SUB_CHARACTER_NAMES = {
   '902': '天井努（社长）',
 };
 
+const IDOL_CHAR_NAMES = {
+  '001': '櫻木真乃', '002': '風野灯織', '003': '八宮めぐる',
+  '004': '月岡恋鐘', '005': '田中摩美々', '006': '白瀬咲耶', '007': '三峰結華', '008': '幽谷霧子',
+  '009': '小宮果穂', '010': '園田智代子', '011': '西城樹里', '012': '杜野凛世', '013': '有栖川夏葉',
+  '014': '大崎甘奈', '015': '大崎甜花', '016': '桑山千雪',
+  '017': '芹沢あさひ', '018': '黛冬優子', '019': '和泉愛依',
+  '020': '浅倉透', '021': '樋口円香', '022': '福丸小糸', '023': '市川雛菜',
+  '024': '七草にちか', '025': '緋田美琴',
+  '026': '斑鳩ルカ', '027': '鈴木羽那', '028': '郁田はるき',
+};
+
+const IDOL_CHAR_ALIASES = {
+  '001': ['樱木真乃', 'mano', 'sakuragi'],
+  '002': ['风野灯织', 'hiori', 'kazano'],
+  '003': ['八宫巡', '八宫めぐる', 'meguru', 'hachimiya'],
+  '004': ['月冈恋钟', 'kogane', 'tsukioka'],
+  '005': ['田中摩美美', 'mamimi', 'tanaka'],
+  '006': ['白濑咲耶', 'sakuya', 'shirase'],
+  '007': ['三峰结华', 'yuika', 'mitsumine'],
+  '008': ['幽谷雾子', 'kiriko', 'yukoku'],
+  '009': ['小宫果穗', 'kaho', 'komiya'],
+  '010': ['园田智代子', 'chiyoko', 'sonoda'],
+  '011': ['西城树里', 'juri', 'saijo'],
+  '012': ['杜野凛世', 'rinze', 'morino'],
+  '013': ['有栖川夏叶', 'natsuha', 'arisugawa'],
+  '014': ['大崎甘奈', 'amana', 'osaki'],
+  '015': ['大崎甜花', 'tenka', 'osaki'],
+  '016': ['桑山千雪', 'chiyuki', 'kuwayama'],
+  '017': ['芹泽朝日', '芹泽あさひ', 'asahi', 'serizawa'],
+  '018': ['黛冬优子', 'fuyuko', 'mayuzumi'],
+  '019': ['和泉爱依', 'mei', 'izumi'],
+  '020': ['浅仓透', 'toru', 'tooru', 'asakura'],
+  '021': ['樋口圆香', 'madoka', 'higuchi'],
+  '022': ['福丸小糸', 'koito', 'fukumaru'],
+  '023': ['市川雏菜', 'hinana', 'ichikawa'],
+  '024': ['七草日花', '七草日香', 'nichika', 'nanakusa'],
+  '025': ['绯田美琴', 'mikoto', 'aketa'],
+  '026': ['斑鸠路加', '斑鸠ルカ', 'luca', 'ruka', 'ikaruga'],
+  '027': ['铃木羽那', 'hana', 'suzuki'],
+  '028': ['郁田春希', '郁田はるき', 'haruki', 'ikuta'],
+};
+
+const UNIT_LOGO_NAMES = {
+  game_logo: '闪耀色彩 官方 Logo',
+  logo_1: 'illumination STARS',
+  logo_2: "L'Antica",
+  logo_3: '放課後クライマックスガールズ',
+  logo_4: 'ALSTROEMERIA',
+  logo_5: 'Straylight',
+  logo_6: 'noctchill',
+  logo_7: 'SHHis',
+  logo_8: 'CoMETIK',
+};
+
+const CARD_ICON_GROUP_LABELS = {
+  idol_icon: 'P 卡头像',
+  support_icon: 'S 卡头像',
+  idol_card: 'P 偶像卡面',
+  support_card: 'S 支援卡面',
+  unit_logo: '组合 / 徽标',
+};
+
 const BG_CATEGORY_LABELS = {
   office: '283 事务所',
   home_room: '室内 / 房间',
@@ -152,6 +214,29 @@ export class AssetCatalog {
     return [...found].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   }
 
+  async _scanFilesWithExt(relative, pattern) {
+    const found = new Map();
+    for (const mount of this.mounts) {
+      for (const entry of await safeEntries(path.join(mount, relative))) {
+        if (entry.isFile() && pattern.test(entry.name)) {
+          const id = entry.name.replace(pattern, '');
+          if (!found.has(id)) {
+            found.set(id, { id, fileName: entry.name, relPath: `${relative}/${entry.name}` });
+          }
+        }
+      }
+    }
+    return [...found.values()].sort((a, b) => a.id.localeCompare(b.id, 'en', { numeric: true }));
+  }
+
+  async _findFirstJsonInMounts(relative) {
+    for (const mount of this.mounts) {
+      const data = await safeReadJson(path.join(mount, relative));
+      if (data) return data;
+    }
+    return null;
+  }
+
   async _scanCharacters() {
     const found = new Map();
     for (const mount of this.mounts) {
@@ -198,7 +283,11 @@ export class AssetCatalog {
   }
 
   async _buildIndex() {
-    const [bgIds, bgmIds, seIds, fgIds, stillIds, textFrameIds, charIcons, subIcons, charMap, semantics, seZh, neonSe, customSe, idolOutfits, animCombos] = await Promise.all([
+    const [
+      bgIds, bgmIds, seIds, fgIds, stillIds, textFrameIds, charIcons, subIcons,
+      pIconFiles, sIconFiles, pCardFiles, sCardFiles, unitLogoFiles,
+      charMap, semantics, seZh, neonSe, customSe, idolOutfits, animCombos,
+    ] = await Promise.all([
       this._scanFiles('images/event/bg', /\.jpg$/i),
       this._scanFiles('sounds/bgm', /\.m4a$/i),
       this._scanFiles('sounds/se/event', /\.m4a$/i),
@@ -207,9 +296,14 @@ export class AssetCatalog {
       this._scanFiles('images/event/text_frame', /\.png$/i),
       this._scanFiles('images/content/characters/icon_circle_l', /\.png$/i),
       this._scanFiles('images/content/sub_characters/icon_circle_l', /\.png$/i),
+      this._scanFilesWithExt('images/content/idols/icon', /\.(?:png|jpg|jpeg|webp)$/i),
+      this._scanFilesWithExt('images/content/support_idols/icon', /\.(?:png|jpg|jpeg|webp)$/i),
+      this._scanFilesWithExt('images/content/idols/card', /\.(?:jpg|jpeg|png|webp)$/i),
+      this._scanFilesWithExt('images/content/support_idols/card', /\.(?:jpg|jpeg|png|webp)$/i),
+      this._scanFilesWithExt('images/content/unit/logo_official', /\.(?:png|jpg|jpeg|webp)$/i),
       this._scanCharacters(),
       this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/asset_semantics.json')) : null,
-      this.viewerDir ? safeReadJson(path.join(this.viewerDir, 'assets/sounds/se/index.zh-CN.json')) : null,
+      this._findFirstJsonInMounts('sounds/se/index.zh-CN.json'),
       this.neonSeLabelsPath ? safeReadJson(this.neonSeLabelsPath) : null,
       this.customSeLabelsPath ? safeReadJson(this.customSeLabelsPath) : null,
       this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/idol_outfits.json')) : null,
@@ -409,11 +503,69 @@ export class AssetCatalog {
       .sort((a, b) => b[1] - a[1])
       .map(([id, count]) => ({ id, label: id, count }));
 
+    const rarityMap = { '02': 'R', '03': 'SR', '04': 'SSR' };
+    const charNameById = { ...IDOL_CHAR_NAMES };
+    const charAliasesById = {};
+    for (const [cid, jpName] of Object.entries(IDOL_CHAR_NAMES)) {
+      charAliasesById[cid] = new Set([jpName, ...(IDOL_CHAR_ALIASES[cid] || [])]);
+    }
+    if (idolOutfits?.idols) {
+      for (const [charKey, info] of Object.entries(idolOutfits.idols)) {
+        if (!info?.charId) continue;
+        const cid = String(info.charId).padStart(3, '0');
+        if (!charAliasesById[cid]) charAliasesById[cid] = new Set();
+        if (info.name) {
+          charNameById[cid] = info.name;
+          charAliasesById[cid].add(info.name);
+        }
+        if (charKey) charAliasesById[cid].add(charKey);
+      }
+    }
+    const buildCardItem = (entry, group) => {
+      const m = /^(\d)(\d{2})(\d{3})/.exec(entry.id);
+      const rarity = m ? (rarityMap[m[2]] || '') : '';
+      const charId = m ? m[3] : '';
+      const idolName = group === 'unit_logo'
+        ? (UNIT_LOGO_NAMES[entry.id] || entry.id)
+        : (charNameById[charId] || '');
+      const aliases = group === 'unit_logo'
+        ? [entry.id, idolName]
+        : [...(charAliasesById[charId] || [])];
+      const kindTag = group.startsWith('support') ? 'S卡' : (group === 'unit_logo' ? '组合' : 'P卡');
+      const zhLabel = group === 'unit_logo'
+        ? idolName
+        : `${idolName || '偶像'} ${rarity ? `${rarity} ` : ''}${kindTag} (${entry.id})`;
+      return {
+        id: entry.id,
+        group,
+        groupLabel: CARD_ICON_GROUP_LABELS[group] || group,
+        charId,
+        idolName,
+        aliases,
+        rarity,
+        zhLabel,
+        iconAsset: entry.relPath,
+        thumbUrl: `/viewer/assets/${entry.relPath.split('/').map(encodeURIComponent).join('/')}`,
+      };
+    };
+    const cardIconItems = [
+      ...pIconFiles.map(e => buildCardItem(e, 'idol_icon')),
+      ...sIconFiles.map(e => buildCardItem(e, 'support_icon')),
+      ...pCardFiles.map(e => buildCardItem(e, 'idol_card')),
+      ...sCardFiles.map(e => buildCardItem(e, 'support_card')),
+      ...unitLogoFiles.map(e => buildCardItem(e, 'unit_logo')),
+    ];
+    const cardIconCounts = countBy(cardIconItems, x => x.group);
+    const cardIconCategoryMeta = Object.keys(CARD_ICON_GROUP_LABELS)
+      .filter(k => cardIconCounts.has(k))
+      .map(k => ({ id: k, label: CARD_ICON_GROUP_LABELS[k], count: cardIconCounts.get(k) }));
+
     return {
       bgIds, bgSet, bgItems,
       bgmIds, bgmSet, bgmItems,
       seIds, seSet, seItems,
       fgIds, fgSet, fgItems,
+      cardIconItems, cardIconCategoryMeta,
       stillIds, stillSet,
       textFrameIds, textFrameSet,
       speakerIcons: { characters: charIcons, sub_characters: subIcons },
@@ -672,6 +824,22 @@ export class AssetCatalog {
         type: 'fg',
         total: filtered.length,
         totalAll: idx.fgItems.length,
+        items: filtered.slice(start, start + max),
+      };
+    }
+
+    if (type === 'card_icon') {
+      const charFilter = String(character || '').trim().toLowerCase();
+      const filtered = idx.cardIconItems.filter(item => {
+        if (category && category !== 'all' && item.group !== category) return false;
+        if (charFilter && ![item.idolName, ...(item.aliases || []), item.charId, item.id].join(' ').toLowerCase().includes(charFilter)) return false;
+        return matchScore(tokens, [item.id, item.zhLabel, item.idolName, ...(item.aliases || []), item.rarity, item.group, item.groupLabel, item.charId]) > 0;
+      });
+      return {
+        type: 'card_icon',
+        total: filtered.length,
+        totalAll: idx.cardIconItems.length,
+        categoryMeta: idx.cardIconCategoryMeta,
         items: filtered.slice(start, start + max),
       };
     }

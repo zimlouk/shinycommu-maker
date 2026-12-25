@@ -36,12 +36,12 @@ export const MCP_TOOLS = [
   },
   {
     name: 'studio_search_assets',
-    description: '按中文关键词、分类、时段、情绪或角色名检索本地游戏资产（bg/bgm/se/spine/anim_combos/fg/text_frame/still）及工程自定义音频；也可读取指定 Spine 的真实动作列表。',
+    description: '按中文关键词、分类、时段、情绪或角色名检索本地游戏资产（bg/bgm/se/spine/anim_combos/fg/text_frame/card_icon/still）及工程自定义音频；也可读取指定 Spine 的真实动作列表。',
     inputSchema: {
       type: 'object',
       required: ['type'],
       properties: {
-        type: { type: 'string', enum: ['bg', 'bgm', 'se', 'spine', 'anim_combos', 'spine_anims', 'fg', 'text_frame', 'still'] },
+        type: { type: 'string', enum: ['bg', 'bgm', 'se', 'spine', 'anim_combos', 'spine_anims', 'fg', 'text_frame', 'card_icon', 'still'] },
         query: { type: 'string', description: '中文/ID 搜索词（空格分词）' },
         category: { type: 'string', description: '分类筛选' },
         timeOfDay: { type: 'string', description: 'BG 时段（day/sunset/night 等）' },
@@ -71,7 +71,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'studio_mutate_rows',
-    description: '按稳定 uid 原子批量修改工程（insert/update/batch_update/delete/move/merge/split/add_act/rename_act/delete_act/reorder_act/upsert_cast/update_settings/update_title）。强制校验 expectedRevision 并在写入前自动保存可回滚快照。',
+    description: '按稳定 uid 原子批量修改工程（insert/update/batch_update/delete/move/merge/split/add_act/rename_act/delete_act/reorder_act/upsert_cast/update_settings[含 chapterPopup 开场章节弹窗]/update_title）。强制校验 expectedRevision 并在写入前自动保存可回滚快照。',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'expectedRevision', 'operations'],
@@ -149,7 +149,7 @@ export const MCP_TOOLS = [
   },
   {
     name: 'studio_deliver',
-    description: '将工程发布到 ShinyScenarioViewer-1.1（返回可直接打开的双语 URL），或导出干净 Viewer JSON / ZIP 到指定路径。',
+    description: '将工程发布到内置 viewer/（返回可直接打开的双语 URL），或导出干净 Viewer JSON / ZIP 到指定路径。',
     inputSchema: {
       type: 'object',
       required: ['projectId', 'target'],
@@ -568,7 +568,7 @@ if (isMain) {
   const { values } = parseArgs({
     options: {
       data: { type: 'string', default: process.env.STUDIO_DATA || path.join(__dirname, '.data') },
-      viewer: { type: 'string', default: process.env.STUDIO_VIEWER || path.join(__dirname, '..', 'ShinyScenarioViewer-1.1') },
+      viewer: { type: 'string', default: process.env.STUDIO_VIEWER || path.join(__dirname, 'viewer') },
       assets: { type: 'string', multiple: true, default: envAssets },
       ffmpeg: { type: 'string', default: process.env.STUDIO_FFMPEG || '' },
       python: { type: 'string', default: process.env.STUDIO_PYTHON || '' },

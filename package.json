@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "シャニマスコミュ制作器 (ShinyCommu Maker) — Zero-dependency enza THE iDOLM@STER SHINY COLORS visual scenario storyboard studio & local stdio MCP server powered by ShinyScenarioViewer.",
   "type": "module",
-  "license": "MIT",
+  "license": "AGPL-3.0-only",
   "repository": {
     "type": "git",
     "url": "https://github.com/zimlouk/shinycommu-maker.git"

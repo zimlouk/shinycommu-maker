@@ -1,6 +1,6 @@
 import http from 'node:http';
 import { createReadStream } from 'node:fs';
-import { readFile, stat } from 'node:fs/promises';
+import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,6 +9,7 @@ import { createStudioRuntime } from './core/runtime.mjs';
 import { ConflictError, NotFoundError, jsonBytes } from './core/project-store.mjs';
 import {
   projectIdPattern,
+  slugifyId,
   studioMediaPattern,
   upgradeProject,
   validateViewerRows,
@@ -171,6 +172,10 @@ export function createStudioServer(options = {}) {
     }
 
     if (!relative.startsWith('assets/')) {
+      if (relative === 'config.json') {
+        if (await serveFromRoot(req, res, runtime.viewerDir, 'config.json')) return true;
+        return serveFromRoot(req, res, runtime.viewerDir, 'config.example.json');
+      }
       if (/^(?:[\w.-]+\.(?:html|js|css|png|json)|(?:lib|scripts)\/[\w.-]+\.js)$/.test(relative)) {
         return serveFromRoot(req, res, runtime.viewerDir, relative);
       }
@@ -178,6 +183,13 @@ export function createStudioServer(options = {}) {
     }
 
     const asset = relative.slice(7);
+
+    // Studio-managed custom Chapter Title Popup icon images
+    const customPopup = /^images\/studio-popup\/([a-zA-Z0-9][a-zA-Z0-9_-]{1,63})\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,95})$/.exec(asset);
+    if (customPopup) {
+      const popupFile = path.join(runtime.dataDir, 'media', 'popup', customPopup[1], customPopup[2]);
+      if (await serveFile(req, res, popupFile)) return true;
+    }
 
     // In-memory live preview JSON
     const previewMatch = /^json\/studio-preview\/([a-f0-9-]{36})\.json$/.exec(asset);
@@ -291,7 +303,7 @@ export function createStudioServer(options = {}) {
         : null;
       const result = await runtime.catalog.search({
         type: url.searchParams.get('type') || 'bg',
-        query: url.searchParams.get('query') || '',
+        query: url.searchParams.get('query') ?? url.searchParams.get('q') ?? '',
         category: url.searchParams.get('category') || '',
         timeOfDay: url.searchParams.get('timeOfDay') || '',
         emotion: url.searchParams.get('emotion') || '',
@@ -389,6 +401,29 @@ export function createStudioServer(options = {}) {
         title: ingested.title,
         durationMs: ingested.durationMs,
         bytes: ingested.bytes,
+      });
+    }
+
+    // 7b. Upload custom Chapter Title Popup icon (PNG / JPG / WEBP)
+    const popupIconMatch = /^\/api\/studio\/projects\/([a-zA-Z0-9][a-zA-Z0-9_-]{1,63})\/popup-icon$/.exec(pathname);
+    if (req.method === 'POST' && popupIconMatch) {
+      const projectId = popupIconMatch[1];
+      const rawName = decodeURIComponent(String(req.headers['x-file-name'] || 'popup-icon.png'));
+      const extMatch = /\.(png|jpe?g|webp)$/i.exec(rawName);
+      const ext = extMatch ? `.${extMatch[1].toLowerCase().replace('jpeg', 'jpg')}` : '.png';
+      const buffer = await readBody(req, 8 * 1024 * 1024);
+      if (!buffer.length) return reply(res, 400, { error: '图片内容为空' });
+      const slug = slugifyId(rawName, 'icon');
+      const fileName = `${slug}${ext}`;
+      const dir = path.join(runtime.dataDir, 'media', 'popup', projectId);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, fileName), buffer);
+      const iconAsset = `images/studio-popup/${projectId}/${fileName}`;
+      return reply(res, 201, {
+        ok: true,
+        iconAsset,
+        thumbUrl: `/viewer/assets/${iconAsset}`,
+        bytes: buffer.length,
       });
     }
 
@@ -508,6 +543,11 @@ export function createStudioServer(options = {}) {
     }
 
     // 9. Static Web App
+    if (isRead && pathname === '/favicon.ico') {
+      res.writeHead(204);
+      res.end();
+      return;
+    }
     if (isRead && await serveStaticApp(req, res, pathname)) return;
     return reply(res, 404, { error: '未找到' });
   }
@@ -545,7 +585,7 @@ if (isMain) {
     options: {
       port: { type: 'string', default: process.env.STUDIO_PORT || '18897' },
       data: { type: 'string', default: process.env.STUDIO_DATA || path.join(directory, '.data') },
-      viewer: { type: 'string', default: process.env.STUDIO_VIEWER || path.join(directory, '..', 'ShinyScenarioViewer-1.1') },
+      viewer: { type: 'string', default: process.env.STUDIO_VIEWER || path.join(directory, 'viewer') },
       assets: { type: 'string', multiple: true, default: envAssets },
       ffmpeg: { type: 'string', default: process.env.STUDIO_FFMPEG || '' },
       python: { type: 'string', default: process.env.STUDIO_PYTHON || '' },

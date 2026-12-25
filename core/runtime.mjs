@@ -20,7 +20,7 @@ export const STUDIO_ROOT = path.resolve(__dirname, '..');
 
 export function createStudioRuntime({
   dataDir = path.join(STUDIO_ROOT, '.data'),
-  viewerDir = path.join(STUDIO_ROOT, '..', 'ShinyScenarioViewer-1.1'),
+  viewerDir = path.join(STUDIO_ROOT, 'viewer'),
   legacyStudioDir = path.join(STUDIO_ROOT, '..', 'shinycolors-story-player-and-studio-main'),
   extraAssets = [],
   ffmpegPath = null,
@@ -29,8 +29,9 @@ export function createStudioRuntime({
 } = {}) {
   const resolvedViewer = path.resolve(viewerDir);
   const viewerAssets = path.join(resolvedViewer, 'assets');
+  const legacyViewerAssets = path.resolve(STUDIO_ROOT, '..', 'ShinyScenarioViewer-1.1', 'assets');
   const editorAssets = path.resolve(STUDIO_ROOT, '../../assets/enza-editor-assets/assets');
-  const mounts = [...extraAssets.map(d => path.resolve(d)), viewerAssets, editorAssets];
+  const mounts = [...new Set([...extraAssets.map(d => path.resolve(d)), viewerAssets, legacyViewerAssets, editorAssets])];
 
   const store = new ProjectStore(dataDir);
   const audioIngest = new AudioIngest({ dataDir, ffmpegPath, pythonPath });
@@ -225,11 +226,11 @@ export function createStudioRuntime({
     },
 
     async exportZip(project) {
-      return exportViewerZip(project, { audioIngest, mounts });
+      return exportViewerZip(project, { audioIngest, mounts, dataDir: path.resolve(dataDir) });
     },
 
     async publish(project, opts = {}) {
-      return publishToViewer(project, { viewerDir: resolvedViewer, audioIngest, mounts, ...opts });
+      return publishToViewer(project, { viewerDir: resolvedViewer, audioIngest, mounts, dataDir: path.resolve(dataDir), ...opts });
     },
   };
 }
