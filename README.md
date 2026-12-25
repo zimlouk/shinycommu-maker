@@ -146,7 +146,7 @@ node --test test/core.test.mjs test/api.test.mjs test/mcp.test.mjs
 
 ## 致谢与特别感谢
 
-- **特别感谢《アイドルマスター シャイニーカラーズ》（シャニマス）**：本工具怀着对原作细腻文字、演出力与光影氛围的喜爱而制作，**献给所有热爱 enza シャニマス 的同担（プロデューサー）们！**
+- **特别感谢《アイドルマスター シャイニーカラーズ》（シャニマス）**：本工具处于对原作独特的空气感和演出的喜爱而制作**
 - **[AsaHikari/ShinyScenarioViewer](https://github.com/AsaHikari/ShinyScenarioViewer)**：感谢作者打造了高还原度的 enza 剧情播放引擎，本项目以 `ShinyScenarioViewer` 为唯一渲染与播放真值。
 - **[youjiwu123/shinycolors-story-player-and-studio](https://github.com/youjiwu123/shinycolors-story-player-and-studio)**：感谢原版老项目在本地剧情播放、资源语义整理与 `.scpack` 制作工作流上的先行探索与启发。
 - **[ShinyColorsDB/ShinyColorsDB-EventViewer](https://github.com/ShinyColorsDB/ShinyColorsDB-EventViewer)** & **[biuuu/ShinyColors](https://github.com/biuuu/ShinyColors)**：感谢社区先驱在剧情解析与双语显示方案上的开源贡献。
