@@ -1,0 +1,28 @@
+{
+  "name": "shinycolors-studio",
+  "version": "2.0.0",
+  "description": "Zero-dependency enza THE iDOLM@STER SHINY COLORS visual scenario storyboard studio & local stdio MCP server powered by ShinyScenarioViewer.",
+  "type": "module",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/zimlouk/shinycolors-studio.git"
+  },
+  "homepage": "https://github.com/zimlouk/shinycolors-studio#readme",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node server.mjs",
+    "mcp": "node mcp.mjs",
+    "test": "node --test test/core.test.mjs test/api.test.mjs test/mcp.test.mjs"
+  },
+  "keywords": [
+    "shinycolors",
+    "idolmaster",
+    "scenario-editor",
+    "storyboard",
+    "mcp",
+    "zero-dependency"
+  ]
+}

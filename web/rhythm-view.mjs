@@ -1,0 +1,262 @@
+import { dialogue, japanese } from '/core/schema.mjs';
+import { flattenRows } from '/core/scenario-model.mjs';
+import { audition, formatMs, mediaAudioUrl, resolveSpeakerMeta } from '/web/api.mjs';
+
+export function createRhythmView(ctx) {
+  const root = document.getElementById('rhythm-pane');
+  let pxPerSec = 42;
+
+  function computeTimeline(project) {
+    const flat = flattenRows(project);
+    const baseWait = project.settings?.viewerAutoBaseWaitMs ?? 800;
+    const bgmSegments = [];
+    const rowBlocks = [];
+    const cueMarkers = [];
+
+    let cursorMs = 0;
+    let activeBgmSeg = null;
+    let segTime = 0;
+    let seenDialogueInSeg = false;
+    let maxDriftMs = 0;
+
+    for (const entry of flat) {
+      const row = entry.row;
+      const studio = row._studio || {};
+
+      if (typeof row.bgm === 'string' && row.bgm && !['off', 'fade_out', 'pause', 'resume'].includes(row.bgm)) {
+        if (activeBgmSeg) activeBgmSeg.endMs = Math.max(activeBgmSeg.endMs, cursorMs);
+        const mediaInfo = project.media?.bgm?.[row.bgm];
+        activeBgmSeg = {
+          bgm: row.bgm,
+          title: mediaInfo?.title || row.bgm,
+          once: row.bgmLoop === false,
+          startMs: cursorMs,
+          endMs: cursorMs + (mediaInfo?.durationMs || 8000),
+          mediaDurationMs: mediaInfo?.durationMs || null,
+          uid: entry.uid,
+        };
+        bgmSegments.push(activeBgmSeg);
+        segTime = 0;
+        seenDialogueInSeg = false;
+      } else if (row.bgm === 'off' || row.bgm === 'fade_out') {
+        if (activeBgmSeg) activeBgmSeg.endMs = Math.max(activeBgmSeg.startMs + 800, cursorMs);
+        activeBgmSeg = null;
+        segTime = 0;
+        seenDialogueInSeg = false;
+      }
+
+      if (row.bg || row.se || row.charLabel) {
+        const parts = [];
+        if (row.bg) parts.push(`景:${row.bg}`);
+        if (row.se) parts.push(`SE:${project.media?.se?.[row.se]?.title || row.se}`);
+        if (row.charLabel) {
+          const isExit = row.charEffect?.type === 'to' && row.charEffect.alpha === 0;
+          parts.push(`${row.charLabel}${isExit ? '退' : ''}`);
+        }
+        cueMarkers.push({ uid: entry.uid, flatIndex: entry.flatIndex, timeMs: cursorMs, label: parts.join(' ') });
+      }
+
+      let durMs = 0;
+      let driftMs = 0;
+      if (dialogue(row)) {
+        if (typeof studio.slotMs === 'number' && studio.slotMs > 0) {
+          const effAuto = typeof row.autoWaitTime === 'number' ? row.autoWaitTime : Math.max(1, studio.slotMs - baseWait);
+          durMs = baseWait + effAuto;
+          if (activeBgmSeg && typeof studio.sourceStartMs === 'number') {
+            driftMs = segTime - Math.round(studio.sourceStartMs);
+            maxDriftMs = Math.max(maxDriftMs, Math.abs(driftMs));
+          }
+          segTime += durMs;
+          seenDialogueInSeg = true;
+        } else if (typeof row.autoWaitTime === 'number' && row.autoWaitTime > 0) {
+          durMs = baseWait + row.autoWaitTime;
+        } else if (row.voice && project.media?.voice?.[row.voice]?.durationMs) {
+          durMs = project.media.voice[row.voice].durationMs + 400;
+        } else {
+          durMs = 2400;
+        }
+      } else if (row.waitType === 'time' && typeof row.waitTime === 'number') {
+        durMs = Math.max(100, row.waitTime);
+        if (activeBgmSeg && !seenDialogueInSeg) segTime += Math.round(row.waitTime);
+      } else {
+        durMs = 450;
+      }
+
+      rowBlocks.push({ entry, startMs: cursorMs, durMs, driftMs, isDialogue: dialogue(row) });
+      cursorMs += durMs;
+      if (activeBgmSeg) activeBgmSeg.endMs = Math.max(activeBgmSeg.endMs, cursorMs);
+    }
+
+    return {
+      totalMs: Math.max(cursorMs, ...bgmSegments.map(s => s.endMs), 10000),
+      bgmSegments,
+      rowBlocks,
+      cueMarkers,
+      maxDriftMs,
+    };
+  }
+
+  function render() {
+    if (root.hidden) return;
+    const project = ctx.getProject();
+    if (!project) return;
+    const tl = computeTimeline(project);
+    const selectedUid = ctx.getSelectedUid();
+    const selectedRow = ctx.getSelectedRow();
+    const totalPx = Math.max(920, Math.ceil((tl.totalMs / 1000) * pxPerSec) + 80);
+
+    root.innerHTML = '';
+
+    const header = document.createElement('div');
+    header.className = 'rhythm-header';
+    header.innerHTML = `
+      <div class="rhythm-stats">
+        <span class="enza-capsule-tag">节拍与音频对齐轨</span>
+        <span>总时长 ${formatMs(tl.totalMs)}</span>
+        <span class="cue-tag ${tl.maxDriftMs > 5 ? 'err' : 'voice'}">
+          ${tl.maxDriftMs > 5 ? `最大偏移 ${tl.maxDriftMs} ms` : '整轨偏移 0 ms'}
+        </span>
+      </div>
+      <div class="dock-row-ops">
+        <button type="button" class="enza-btn compact" data-nudge="-100">-100ms</button>
+        <button type="button" class="enza-btn compact" data-nudge="-50">-50ms</button>
+        <button type="button" class="enza-btn compact" data-nudge="50">+50ms</button>
+        <button type="button" class="enza-btn compact" data-nudge="100">+100ms</button>
+        <select class="enza-select" style="height:26px;padding:0 18px 0 7px;font-size:11.5px" aria-label="时间轴缩放">
+          <option value="24" ${pxPerSec === 24 ? 'selected' : ''}>0.5x</option>
+          <option value="42" ${pxPerSec === 42 ? 'selected' : ''}>1x</option>
+          <option value="84" ${pxPerSec === 84 ? 'selected' : ''}>2x</option>
+        </select>
+      </div>
+    `;
+    header.addEventListener('click', ev => {
+      const nudgeBtn = ev.target.closest('button[data-nudge]');
+      if (!nudgeBtn || !selectedRow) return;
+      const delta = Number(nudgeBtn.dataset.nudge);
+      const baseWait = project.settings?.viewerAutoBaseWaitMs ?? 800;
+      if (typeof selectedRow._studio?.slotMs === 'number') {
+        const nextSlot = Math.max(200, selectedRow._studio.slotMs + delta);
+        ctx.patchSelectedRow({
+          _studio: { ...selectedRow._studio, slotMs: nextSlot },
+          autoWaitTime: Math.max(1, nextSlot - baseWait),
+        }, `微调槽位 ${delta > 0 ? '+' : ''}${delta}ms`);
+      } else if (selectedRow.waitType === 'time') {
+        ctx.patchSelectedRow({ waitType: 'time', waitTime: Math.max(100, (selectedRow.waitTime || 500) + delta) }, '微调停顿');
+      } else {
+        ctx.patchSelectedRow({ autoWaitTime: Math.max(100, (selectedRow.autoWaitTime || 1200) + delta) }, '微调 AUTO 等待');
+      }
+    });
+    header.querySelector('select').addEventListener('change', ev => {
+      pxPerSec = Number(ev.target.value) || 42;
+      render();
+    });
+    root.appendChild(header);
+
+    const body = document.createElement('div');
+    body.className = 'rhythm-body';
+    const labelCol = document.createElement('div');
+    labelCol.className = 'rhythm-labels';
+    labelCol.innerHTML = `
+      <div class="rhythm-label-cell ruler-cell">时间轴</div>
+      <div class="rhythm-label-cell lane-bgm">配乐 / BGM</div>
+      <div class="rhythm-label-cell lane-dlg">台词与槽位</div>
+      <div class="rhythm-label-cell lane-cue">切景 / 音效</div>
+    `;
+    body.appendChild(labelCol);
+
+    const scroll = document.createElement('div');
+    scroll.className = 'rhythm-scroll';
+    const tracks = document.createElement('div');
+    tracks.className = 'rhythm-tracks';
+    tracks.style.width = `${totalPx}px`;
+
+    const ruler = document.createElement('div');
+    ruler.className = 'rhythm-ruler';
+    const stepSec = pxPerSec >= 80 ? 2 : (pxPerSec >= 40 ? 5 : 10);
+    for (let s = 0; s * 1000 <= tl.totalMs; s += stepSec) {
+      const tick = document.createElement('span');
+      tick.className = 'ruler-tick';
+      tick.style.left = `${s * pxPerSec}px`;
+      tick.textContent = formatMs(s * 1000);
+      ruler.appendChild(tick);
+    }
+    tracks.appendChild(ruler);
+
+    const bgmLane = document.createElement('div');
+    bgmLane.className = 'rhythm-lane lane-bgm';
+    for (const seg of tl.bgmSegments) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'rhythm-block bgm-block';
+      el.style.left = `${(seg.startMs / 1000) * pxPerSec}px`;
+      el.style.width = `${Math.max(46, ((seg.endMs - seg.startMs) / 1000) * pxPerSec - 2)}px`;
+      const audKey = `bgm:${seg.bgm}`;
+      const isPlaying = audition.activeKey === audKey;
+      el.innerHTML = `
+        <span class="rhythm-block-title">${isPlaying ? '■ ' : '♫ '}${escapeHtml(seg.title)}</span>
+        <span class="rhythm-block-sub">${seg.once ? '单次' : '循环'} · ${formatMs(seg.mediaDurationMs || (seg.endMs - seg.startMs))}</span>
+      `;
+      el.addEventListener('click', () => {
+        ctx.selectRowByUid(seg.uid);
+        audition.toggle(audKey, mediaAudioUrl('bgm', seg.bgm));
+      });
+      bgmLane.appendChild(el);
+    }
+    tracks.appendChild(bgmLane);
+
+    const rowLane = document.createElement('div');
+    rowLane.className = 'rhythm-lane lane-dlg';
+    for (const blk of tl.rowBlocks) {
+      const row = blk.entry.row;
+      const meta = resolveSpeakerMeta(row.speaker, project.cast || []);
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'rhythm-block';
+      el.style.setProperty('--idol-color', meta.color);
+      el.style.left = `${(blk.startMs / 1000) * pxPerSec}px`;
+      el.style.width = `${Math.max(26, (blk.durMs / 1000) * pxPerSec - 2)}px`;
+      if (blk.entry.uid === selectedUid) el.dataset.selected = 'true';
+      if (Math.abs(blk.driftMs) > 5) el.dataset.drift = 'true';
+      const title = blk.isDialogue
+        ? `${blk.entry.flatIndex + 1}. ${japanese(row).slice(0, 18)}`
+        : `${blk.entry.flatIndex + 1}. ${row.waitTime ? `停${row.waitTime}ms` : '演出'}`;
+      const sub = blk.driftMs ? `${blk.durMs}ms (${blk.driftMs > 0 ? '+' : ''}${blk.driftMs}ms)` : `${blk.durMs}ms`;
+      el.title = `#${blk.entry.flatIndex + 1} ${row.speaker || ''} ${japanese(row)}\n开始 ${formatMs(blk.startMs)} · 时长 ${blk.durMs}ms`;
+      el.innerHTML = `<span class="rhythm-block-title">${escapeHtml(title)}</span><span class="rhythm-block-sub">${escapeHtml(sub)}</span>`;
+      el.addEventListener('click', () => ctx.selectRowByUid(blk.entry.uid, { scroll: true }));
+      rowLane.appendChild(el);
+    }
+    tracks.appendChild(rowLane);
+
+    const cueLane = document.createElement('div');
+    cueLane.className = 'rhythm-lane lane-cue';
+    for (const mk of tl.cueMarkers) {
+      const el = document.createElement('button');
+      el.type = 'button';
+      el.className = 'rhythm-block';
+      el.style.left = `${(mk.timeMs / 1000) * pxPerSec}px`;
+      el.style.width = 'auto';
+      el.style.maxWidth = '130px';
+      el.style.padding = '1px 6px';
+      if (mk.uid === selectedUid) el.dataset.selected = 'true';
+      el.innerHTML = `<span class="rhythm-block-title">${escapeHtml(mk.label)}</span>`;
+      el.addEventListener('click', () => ctx.selectRowByUid(mk.uid, { scroll: true }));
+      cueLane.appendChild(el);
+    }
+    tracks.appendChild(cueLane);
+
+    scroll.appendChild(tracks);
+    body.appendChild(scroll);
+    root.appendChild(body);
+  }
+
+  audition.subscribe(() => { if (!root.hidden) render(); });
+
+  return { render };
+}
+
+function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
+}

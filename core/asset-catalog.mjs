@@ -1,0 +1,729 @@
+import { readdir, readFile, stat, writeFile, mkdir } from 'node:fs/promises';
+import path from 'node:path';
+
+const SPINE_TYPES = ['idols', 'characters', 'sub_characters', 'support_idols', 'awake_idols', 'idol_evolution_skins'];
+const SUB_CHARACTER_NAMES = {
+  ceo: '天井努（社长）',
+  hazuki: '七草叶月',
+  '091': '七草叶月',
+  '901': '七草叶月',
+  '902': '天井努（社长）',
+};
+
+const BG_CATEGORY_LABELS = {
+  office: '283 事务所',
+  home_room: '室内 / 房间',
+  street: '街道 / 商业区',
+  park_nature: '公园 / 自然',
+  school: '学校 / 教室',
+  stage_live: '舞台 / Live',
+  practice_room: '练习室 / 排练',
+  cafe_shop: '咖啡厅 / 店铺',
+  hall_corridor: '大厅 / 走廊',
+  station_transport: '车站 / 交通',
+  beach_pool: '海边 / 泳池',
+  shrine_temple: '神社 / 寺庙',
+  rooftop: '天台 / 屋顶',
+  night_sky: '星空 / 夜空',
+  hospital: '医院 / 病房',
+  abstract_effect: '抽象 / 特效',
+  logo_title: '徽标 / 标题底',
+  other: '其他场景',
+};
+
+const BG_CATEGORY_ORDER = Object.keys(BG_CATEGORY_LABELS);
+
+const BGM_EMOTION_LABELS = {
+  custom: '工程自制',
+  calm: '日常 / 平静',
+  happy: '欢快 / 明亮',
+  sad: '抒情 / 忧伤',
+  surprised: '惊讶 / 动感',
+  angry: '紧张 / 冲突',
+  shy: '害羞 / 柔情',
+  thinking: '思索 / 沉静',
+  unknown: '其他',
+};
+
+const TOD_LABELS = {
+  day: '白天',
+  sunset: '黄昏',
+  night: '夜晚',
+  unknown: '不限时段',
+};
+
+const FG_PRESET_LABELS = {
+  '001921': { group: 'flashback', label: '001921 暖棕泛黄回忆暗角（Sepia）', desc: '经典温馨回忆 / 怀旧过去' },
+  '001923': { group: 'flashback', label: '001923 冷灰褪色回想暗角', desc: '沉静 / 严肃回想（官方回想常用）' },
+  '001922': { group: 'flashback', label: '001922 均匀暖棕泛黄薄雾', desc: '无四周暗角的柔和泛黄回忆' },
+  '004731': { group: 'flashback', label: '004731 复古扫描线暗角', desc: '录像 / 电视 / 记忆回放质感' },
+  '001741': { group: 'atmosphere', label: '001741 环境光效前景', desc: '官方常用前景氛围层' },
+  '002341': { group: 'atmosphere', label: '002341 舞台/光晕前景', desc: '官方常用前景氛围层' },
+  '004961': { group: 'atmosphere', label: '004961 柔光氛围前景', desc: '官方常用前景氛围层' },
+};
+
+async function safeEntries(dir) {
+  try {
+    return await readdir(dir, { withFileTypes: true });
+  } catch (error) {
+    if (error.code === 'ENOENT') return [];
+    throw error;
+  }
+}
+
+async function safeReadJson(file) {
+  try {
+    return JSON.parse(await readFile(file, 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+function tokenizeQuery(q) {
+  return String(q || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+function matchScore(tokens, fields) {
+  if (!tokens.length) return 1;
+  const hay = fields.filter(Boolean).join(' ').toLowerCase();
+  let score = 0;
+  for (const token of tokens) {
+    if (!hay.includes(token)) return 0;
+    score += hay.startsWith(token) ? 3 : 1;
+  }
+  return score;
+}
+
+export class AssetCatalog {
+  constructor({ mounts = [], viewerDir, legacyStudioDir = null, dataDir = null, studioRoot = null } = {}) {
+    this.mounts = mounts.map(m => path.resolve(m));
+    this.viewerDir = viewerDir ? path.resolve(viewerDir) : null;
+    this.legacyStudioDir = legacyStudioDir ? path.resolve(legacyStudioDir) : null;
+    this.dataDir = dataDir ? path.resolve(dataDir) : null;
+    this.studioRoot = studioRoot ? path.resolve(studioRoot) : null;
+    this._cachePromise = null;
+    this._seLabelsMtimeKey = '';
+    this._spineAnimCache = new Map();
+  }
+
+  get neonSeLabelsPath() {
+    return this.studioRoot ? path.join(this.studioRoot, 'core', 'data', 'se_neon_labels.json') : null;
+  }
+
+  get customSeLabelsPath() {
+    return this.dataDir ? path.join(this.dataDir, 'se_custom_labels.json') : null;
+  }
+
+  async saveCustomSeLabel(id, { label, category = null } = {}) {
+    if (!this.customSeLabelsPath) throw new Error('未配置 dataDir，无法保存自定义音效标注');
+    const cleanId = String(id || '').trim();
+    const cleanLabel = String(label || '').trim();
+    if (!cleanId) throw new Error('缺少音效 ID');
+    const existing = (await safeReadJson(this.customSeLabelsPath)) || {};
+    if (!cleanLabel) {
+      delete existing[cleanId];
+    } else {
+      existing[cleanId] = {
+        label: cleanLabel,
+        ...(category ? { category: String(category).trim() } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    await mkdir(path.dirname(this.customSeLabelsPath), { recursive: true });
+    await writeFile(this.customSeLabelsPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf8');
+    this.invalidate();
+    return { id: cleanId, entry: existing[cleanId] || null };
+  }
+
+  invalidate() {
+    this._cachePromise = null;
+    this._spineAnimCache.clear();
+  }
+
+  async _scanFiles(relative, pattern) {
+    const found = new Set();
+    for (const mount of this.mounts) {
+      for (const entry of await safeEntries(path.join(mount, relative))) {
+        if (entry.isFile() && pattern.test(entry.name)) {
+          found.add(entry.name.replace(pattern, ''));
+        }
+      }
+    }
+    return [...found].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+  }
+
+  async _scanCharacters() {
+    const found = new Map();
+    for (const mount of this.mounts) {
+      for (const type of SPINE_TYPES) {
+        const root = path.join(mount, 'spine', type);
+        for (const category of await safeEntries(root)) {
+          if (!category.isDirectory()) continue;
+          for (const id of await safeEntries(path.join(root, category.name))) {
+            if (!id.isDirectory()) continue;
+            const file = path.join(root, category.name, id.name, 'data.json');
+            const st = await stat(file).catch(() => null);
+            if (!st?.isFile()) continue;
+            const key = `${type}/${category.name}/${id.name}`;
+            if (!found.has(key)) {
+              found.set(key, { key, type, category: category.name, id: id.name, dataPath: file });
+            }
+          }
+        }
+      }
+    }
+    return found;
+  }
+
+  async _getSeLabelsMtimeKey() {
+    const parts = [];
+    for (const p of [this.neonSeLabelsPath, this.customSeLabelsPath]) {
+      if (!p) continue;
+      const st = await stat(p).catch(() => null);
+      parts.push(st ? `${st.mtimeMs}:${st.size}` : '0');
+    }
+    return parts.join('|');
+  }
+
+  async _loadIndex() {
+    const mtimeKey = await this._getSeLabelsMtimeKey();
+    if (this._cachePromise && mtimeKey !== this._seLabelsMtimeKey) {
+      this._cachePromise = null;
+    }
+    if (!this._cachePromise) {
+      this._seLabelsMtimeKey = mtimeKey;
+      this._cachePromise = this._buildIndex();
+    }
+    return this._cachePromise;
+  }
+
+  async _buildIndex() {
+    const [bgIds, bgmIds, seIds, fgIds, stillIds, textFrameIds, charIcons, subIcons, charMap, semantics, seZh, neonSe, customSe, idolOutfits, animCombos] = await Promise.all([
+      this._scanFiles('images/event/bg', /\.jpg$/i),
+      this._scanFiles('sounds/bgm', /\.m4a$/i),
+      this._scanFiles('sounds/se/event', /\.m4a$/i),
+      this._scanFiles('images/event/fg', /\.png$/i),
+      this._scanFiles('images/event/still', /\.jpg$/i),
+      this._scanFiles('images/event/text_frame', /\.png$/i),
+      this._scanFiles('images/content/characters/icon_circle_l', /\.png$/i),
+      this._scanFiles('images/content/sub_characters/icon_circle_l', /\.png$/i),
+      this._scanCharacters(),
+      this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/asset_semantics.json')) : null,
+      this.viewerDir ? safeReadJson(path.join(this.viewerDir, 'assets/sounds/se/index.zh-CN.json')) : null,
+      this.neonSeLabelsPath ? safeReadJson(this.neonSeLabelsPath) : null,
+      this.customSeLabelsPath ? safeReadJson(this.customSeLabelsPath) : null,
+      this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/idol_outfits.json')) : null,
+      this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/char_anim_combos.json')) : null,
+    ]);
+
+    const bgSet = new Set(bgIds);
+    const bgmSet = new Set(bgmIds);
+    const seSet = new Set(seIds);
+    const fgSet = new Set(fgIds);
+    const stillSet = new Set(stillIds);
+    const textFrameSet = new Set(textFrameIds);
+
+    // Enrich BG list
+    const semBg = semantics?.bg || {};
+    const bgItems = bgIds.map(id => {
+      const meta = semBg[id];
+      return {
+        id,
+        zhLabel: meta?.zhLabel || `背景 ${id}`,
+        category: meta?.category || 'other',
+        timeOfDay: meta?.timeOfDay || 'unknown',
+        indoorOutdoor: meta?.indoorOutdoor || 'unknown',
+        tags: meta?.tags || [],
+        variants: (meta?.variants || []).filter(v => bgSet.has(v)),
+        usageCount: meta?.usageCount || 0,
+        thumbUrl: `/viewer/assets/images/event/bg/${encodeURIComponent(id)}.jpg`,
+      };
+    });
+
+    // Enrich BGM list
+    const semBgm = semantics?.bgm || {};
+    const bgmItems = bgmIds.map(id => {
+      const meta = semBgm[id];
+      return {
+        id,
+        zhLabel: meta?.zhLabel || `BGM ${id}`,
+        emotion: meta?.dominantEmotion || 'unknown',
+        tags: meta?.tags || [],
+        topUnits: meta?.topUnits || [],
+        usageCount: meta?.usageCount || 0,
+        audioUrl: `/viewer/assets/sounds/bgm/${encodeURIComponent(id)}.m4a`,
+      };
+    });
+
+    // Enrich SE list with transparent 4-tier priority:
+    // 1) customSe (user manual correction) > 2) neonSe (Neon native audio listening)
+    // > 3) se/index.zh-CN.json (YAMNet acoustic model) > 4) asset_semantics.json (text guess)
+    const seZhById = new Map();
+    if (Array.isArray(seZh?.items)) {
+      for (const item of seZh.items) {
+        if (item.scope === 'event' || !seZhById.has(item.id)) {
+          seZhById.set(item.id, item);
+        }
+      }
+    }
+    const semSe = semantics?.se || {};
+    const neonMap = neonSe?.items || neonSe || {};
+    const customMap = customSe || {};
+    const seItems = seIds.map(id => {
+      const custom = customMap[id];
+      const neon = neonMap[id];
+      const zh = seZhById.get(id);
+      const sem = semSe[id];
+      const candidates = (zh?.modelCandidates || []).slice(0, 3).map(c => c.class);
+
+      let zhLabel = `音效 ${id}`;
+      let category = '未分类';
+      let status = 'unclassified';
+      let sourceLabel = '未标注';
+
+      if (custom?.label) {
+        zhLabel = custom.label;
+        category = custom.category || neon?.category || zh?.category || '人工修正';
+        status = 'user_verified';
+        sourceLabel = '人工修正';
+      } else if (neon?.label) {
+        zhLabel = neon.label;
+        category = neon.category || zh?.category || '其他音效';
+        status = 'neon_audio';
+        sourceLabel = 'Neon听音';
+      } else if (zh?.label) {
+        zhLabel = zh.label;
+        category = zh.category || '未分类';
+        status = zh.status || 'model_candidate';
+        sourceLabel = zh.status === 'code_confirmed' ? '源码确认' : '声学模型';
+      } else if (sem?.zhLabel) {
+        zhLabel = sem.zhLabel;
+        category = sem.matchedCategories?.[0] || '未分类';
+        status = 'text_guess';
+        sourceLabel = '剧情猜词·请试听';
+      }
+
+      const cleanTags = (custom?.label || neon?.label)
+        ? [...new Set([...(neon?.tags || [])])]
+        : [...new Set([...(sem?.tags || []), ...candidates])];
+
+      return {
+        id,
+        zhLabel,
+        category,
+        status,
+        sourceLabel,
+        seconds: zh?.seconds ?? null,
+        tags: cleanTags,
+        usageCount: sem?.usageCount || 0,
+        audioUrl: `/viewer/assets/sounds/se/event/${encodeURIComponent(id)}.m4a`,
+      };
+    });
+
+    // Enrich FG / MiddleFG overlay list (flashback filters + atmosphere overlays)
+    const fgItems = fgIds.map(id => {
+      const preset = FG_PRESET_LABELS[id];
+      return {
+        id,
+        group: preset?.group || 'other',
+        zhLabel: preset?.label || `前景 / 滤镜层 ${id}`,
+        desc: preset?.desc || '半透明前景/中景叠加贴图',
+        thumbUrl: `/viewer/assets/images/event/fg/${encodeURIComponent(id)}.png`,
+      };
+    });
+    const fgGroupOrder = { flashback: 0, atmosphere: 1, other: 2 };
+    fgItems.sort((a, b) =>
+      (fgGroupOrder[a.group] ?? 9) - (fgGroupOrder[b.group] ?? 9) ||
+      a.id.localeCompare(b.id, 'en', { numeric: true }),
+    );
+
+    // Enrich Spine characters using idol_outfits.json
+    const outfitByKey = new Map();
+    const idolList = [];
+    if (idolOutfits?.idols) {
+      for (const [charKey, info] of Object.entries(idolOutfits.idols)) {
+        idolList.push({ charKey, charId: info.charId, name: info.name });
+        for (const outfit of info.outfits || []) {
+          outfitByKey.set(outfit.key, {
+            charKey,
+            idolName: info.name,
+            idolCharId: info.charId,
+            group: outfit.group || 'casual',
+            label: outfit.shortLabel || outfit.label || outfit.key,
+          });
+        }
+      }
+    }
+
+    const spineItems = [...charMap.values()].map(ch => {
+      const outfit = outfitByKey.get(ch.key);
+      const fallbackName = SUB_CHARACTER_NAMES[ch.id] || ch.id;
+      return {
+        key: ch.key,
+        type: ch.type,
+        category: ch.category,
+        id: ch.id,
+        charKey: outfit?.charKey || (ch.type === 'sub_characters' ? ch.id : null),
+        idolName: outfit?.idolName || fallbackName,
+        group: outfit?.group || (ch.type === 'sub_characters' ? 'sub' : 'other'),
+        label: outfit?.label || `${fallbackName} (${ch.category}/${ch.id})`,
+        dataPath: ch.dataPath,
+      };
+    });
+
+    const combosByCharKey = animCombos?.characters || {};
+    const combosByCharId = new Map();
+    for (const [k, v] of Object.entries(combosByCharKey)) {
+      if (v?.charId) combosByCharId.set(String(v.charId), { charKey: k, ...v });
+    }
+
+    const countBy = (arr, fn) => {
+      const m = new Map();
+      for (const x of arr) {
+        const k = fn(x);
+        m.set(k, (m.get(k) || 0) + 1);
+      }
+      return m;
+    };
+    const bgCatCounts = countBy(bgItems, i => i.category);
+    const bgCategoryMeta = [...bgCatCounts.entries()]
+      .sort((a, b) => {
+        const ia = BG_CATEGORY_ORDER.indexOf(a[0]);
+        const ib = BG_CATEGORY_ORDER.indexOf(b[0]);
+        return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || b[1] - a[1];
+      })
+      .map(([id, count]) => ({ id, label: BG_CATEGORY_LABELS[id] || id, count }));
+
+    const bgTodCounts = countBy(bgItems, i => i.timeOfDay);
+    const bgTodMeta = ['day', 'sunset', 'night', 'unknown']
+      .filter(id => bgTodCounts.has(id))
+      .map(id => ({ id, label: TOD_LABELS[id] || id, count: bgTodCounts.get(id) }));
+
+    const bgmEmoCounts = countBy(bgmItems, i => i.emotion);
+    const bgmEmotionMeta = [...bgmEmoCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([id, count]) => ({ id, label: BGM_EMOTION_LABELS[id] || id, count }));
+
+    const seCatCounts = countBy(seItems, i => i.category);
+    const seCategoryMeta = [...seCatCounts.entries()]
+      .sort((a, b) => b[1] - a[1])
+      .map(([id, count]) => ({ id, label: id, count }));
+
+    return {
+      bgIds, bgSet, bgItems,
+      bgmIds, bgmSet, bgmItems,
+      seIds, seSet, seItems,
+      fgIds, fgSet, fgItems,
+      stillIds, stillSet,
+      textFrameIds, textFrameSet,
+      speakerIcons: { characters: charIcons, sub_characters: subIcons },
+      charMap, spineItems, idolList,
+      combosByCharKey, combosByCharId,
+      bgCategories: bgCategoryMeta.map(x => x.id),
+      bgCategoryMeta,
+      bgTodMeta,
+      seCategories: seCategoryMeta.map(x => x.id),
+      seCategoryMeta,
+      bgmEmotions: bgmEmotionMeta.map(x => x.id),
+      bgmEmotionMeta,
+    };
+  }
+
+  async getBasicAssets() {
+    const idx = await this._loadIndex();
+    return {
+      bg: idx.bgIds,
+      bgm: idx.bgmIds,
+      se: idx.seIds,
+      fg: idx.fgIds,
+      still: idx.stillIds,
+      textFrames: idx.textFrameIds,
+      speakerIcons: idx.speakerIcons,
+      characters: idx.spineItems.map(({ type, category, id, key, idolName, label, group }) => ({
+        type, category, id, key, idolName, label, group,
+      })),
+      meta: {
+        bgCount: idx.bgIds.length,
+        bgmCount: idx.bgmIds.length,
+        seCount: idx.seIds.length,
+        spineCount: idx.spineItems.length,
+        bgCategories: idx.bgCategories,
+        seCategories: idx.seCategories,
+        bgmEmotions: idx.bgmEmotions,
+      },
+    };
+  }
+
+  async hasAsset(kind, id) {
+    const idx = await this._loadIndex();
+    if (kind === 'bg') return idx.bgSet.has(id);
+    if (kind === 'bgm') return idx.bgmSet.has(id);
+    if (kind === 'se') return idx.seSet.has(id);
+    if (kind === 'fg' || kind === 'middleFg') return idx.fgSet.has(id);
+    if (kind === 'still') return idx.stillSet.has(id);
+    if (kind === 'textFrame') return idx.textFrameSet.has(id);
+    if (kind === 'spine') return idx.charMap.has(id);
+    return false;
+  }
+
+  async search({
+    type = 'bg',
+    query = '',
+    category = '',
+    timeOfDay = '',
+    emotion = '',
+    character = '',
+    project = null,
+    limit = 40,
+    offset = 0,
+  } = {}) {
+    const idx = await this._loadIndex();
+    const tokens = tokenizeQuery(query);
+    const max = Math.max(1, Math.min(200, Number(limit) || 40));
+    const start = Math.max(0, Number(offset) || 0);
+
+    if (type === 'bg') {
+      const normTod = timeOfDay === 'evening' ? 'sunset' : timeOfDay;
+      const scored = [];
+      for (const item of idx.bgItems) {
+        if (category && category !== 'all' && item.category !== category) continue;
+        if (normTod && normTod !== 'all' && item.timeOfDay !== normTod) continue;
+        const catZh = BG_CATEGORY_LABELS[item.category] || '';
+        const todZh = TOD_LABELS[item.timeOfDay] || '';
+        const s = matchScore(tokens, [item.id, item.zhLabel, item.category, catZh, item.timeOfDay, todZh, ...item.tags]);
+        if (s > 0) scored.push({ item, score: s * 100000 + item.usageCount });
+      }
+      scored.sort((a, b) => b.score - a.score);
+      return {
+        type: 'bg',
+        total: scored.length,
+        totalAll: idx.bgItems.length,
+        categories: idx.bgCategories,
+        categoryMeta: idx.bgCategoryMeta,
+        timeOfDayMeta: idx.bgTodMeta,
+        items: scored.slice(start, start + max).map(x => x.item),
+      };
+    }
+
+    if (type === 'bgm') {
+      const custom = Object.entries(project?.media?.bgm || {}).map(([id, info]) => ({
+        id,
+        zhLabel: info.title || id,
+        emotion: 'custom',
+        tags: ['自定义', '工程配乐'],
+        topUnits: [],
+        usageCount: 999999,
+        custom: true,
+        once: Boolean(info.once),
+        durationMs: info.durationMs ?? null,
+        audioUrl: `/viewer/assets/sounds/bgm/${id.split('/').map(encodeURIComponent).join('/')}.m4a`,
+      }));
+      const pool = [...custom, ...idx.bgmItems];
+      const scored = [];
+      for (const item of pool) {
+        if (emotion && emotion !== 'all' && item.emotion !== emotion) continue;
+        const emoZh = BGM_EMOTION_LABELS[item.emotion] || '';
+        const s = matchScore(tokens, [item.id, item.zhLabel, item.emotion, emoZh, ...item.tags, ...(item.topUnits || [])]);
+        if (s > 0) scored.push({ item, score: (item.custom ? 1e9 : 0) + s * 100000 + item.usageCount });
+      }
+      scored.sort((a, b) => b.score - a.score);
+      const emotionMeta = custom.length
+        ? [{ id: 'custom', label: '工程自制', count: custom.length }, ...idx.bgmEmotionMeta]
+        : idx.bgmEmotionMeta;
+      return {
+        type: 'bgm',
+        total: scored.length,
+        totalAll: pool.length,
+        emotions: idx.bgmEmotions,
+        emotionMeta,
+        items: scored.slice(start, start + max).map(x => x.item),
+      };
+    }
+
+    if (type === 'se') {
+      const custom = Object.entries(project?.media?.se || {}).map(([id, info]) => ({
+        id,
+        zhLabel: info.title || id,
+        category: '工程自定义',
+        status: 'custom',
+        seconds: info.durationMs != null ? +(info.durationMs / 1000).toFixed(2) : null,
+        tags: ['自定义', '工程音效'],
+        usageCount: 999999,
+        custom: true,
+        audioUrl: `/viewer/assets/sounds/se/event/${id.split('/').map(encodeURIComponent).join('/')}.m4a`,
+      }));
+      const pool = [...custom, ...idx.seItems];
+      const scored = [];
+      for (const item of pool) {
+        if (category && category !== 'all' && item.category !== category) continue;
+        const s = matchScore(tokens, [item.id, item.zhLabel, item.category, ...item.tags]);
+        if (s > 0) {
+          const directHit = tokens.length
+            ? (matchScore(tokens, [item.id, item.zhLabel]) > 0 ? 10 : (matchScore(tokens, item.tags) > 0 ? 4 : 1))
+            : 1;
+          scored.push({ item, score: (item.custom ? 1e10 : 0) + directHit * 1e6 + s * 1e5 + item.usageCount });
+        }
+      }
+      scored.sort((a, b) => b.score - a.score);
+      const categoryMeta = custom.length
+        ? [{ id: '工程自定义', label: '工程自定义', count: custom.length }, ...idx.seCategoryMeta]
+        : idx.seCategoryMeta;
+      return {
+        type: 'se',
+        total: scored.length,
+        totalAll: pool.length,
+        categories: ['工程自定义', ...idx.seCategories],
+        categoryMeta,
+        items: scored.slice(start, start + max).map(x => x.item),
+      };
+    }
+
+    if (type === 'spine') {
+      const scored = [];
+      const charFilter = String(character || '').trim().toLowerCase();
+      for (const item of idx.spineItems) {
+        if (category && category !== 'all' && item.group !== category && item.type !== category) continue;
+        if (charFilter && !`${item.charKey || ''} ${item.idolName} ${item.id}`.toLowerCase().includes(charFilter)) continue;
+        const s = matchScore(tokens, [item.key, item.idolName, item.charKey, item.label, item.group, item.id]);
+        if (s > 0) {
+          const priority = item.type === 'characters' || item.type === 'sub_characters' ? 10 : 1;
+          scored.push({ item, score: s * 100 + priority });
+        }
+      }
+      scored.sort((a, b) => b.score - a.score || a.item.key.localeCompare(b.item.key));
+      return {
+        type: 'spine',
+        total: scored.length,
+        items: scored.slice(start, start + max).map(({ item }) => ({
+          key: item.key,
+          type: item.type,
+          category: item.category,
+          id: item.id,
+          charKey: item.charKey,
+          idolName: item.idolName,
+          group: item.group,
+          label: item.label,
+        })),
+      };
+    }
+
+    if (type === 'anim_combos') {
+      const key = String(character || query || '').trim().toLowerCase();
+      const entry = idx.combosByCharKey[key] || idx.combosByCharId.get(key) ||
+        Object.values(idx.combosByCharKey).find(c =>
+          c.charLabel?.toLowerCase() === key || String(c.charId) === key,
+        );
+      return {
+        type: 'anim_combos',
+        character: entry?.charLabel || key,
+        items: (entry?.top20Combos || []).slice(start, start + max),
+      };
+    }
+
+    if (type === 'text_frame') {
+      const FRAME_LABELS = {
+        '001': { group: 'basic', label: '001 经典粉（偶像常规）' },
+        '002': { group: 'basic', label: '002 晴空蓝（制作人 / 常规蓝）' },
+        '003': { group: 'basic', label: '003 淡草绿（柔和绿框）' },
+        '015': { group: 'basic', label: '015 浅灰白（纯色 / 旁白）' },
+        '016': { group: 'basic', label: '016 冷银灰（纯色 / 回忆）' },
+        '004': { group: 'silhouette', label: '004 银蓝剪影（举手示意）' },
+        '005': { group: 'silhouette', label: '005 银蓝剪影（思考姿态）' },
+        '006': { group: 'silhouette', label: '006 银蓝剪影（微躬姿态）' },
+        '007': { group: 'silhouette', label: '007 银蓝剪影（直立姿态）' },
+        '008': { group: 'silhouette', label: '008 银蓝剪影（侧首姿态）' },
+        '009': { group: 'silhouette', label: '009 银蓝剪影（人物剪影）' },
+        '010': { group: 'silhouette', label: '010 银蓝剪影（人物剪影）' },
+        '013': { group: 'silhouette', label: '013 银蓝剪影（人物剪影）' },
+        '014': { group: 'silhouette', label: '014 银蓝剪影（人物剪影）' },
+      };
+      const GROUP_ORDER = { basic: 0, silhouette: 1, theme: 2 };
+      const items = idx.textFrameIds
+        .filter(id => matchScore(tokens, [id, FRAME_LABELS[id]?.label || '']) > 0)
+        .map(id => {
+          const meta = FRAME_LABELS[id] || {
+            group: id.length <= 3 ? 'silhouette' : 'theme',
+            label: id.length <= 3 ? `经典框 ${id}` : `活动主题装饰框 ${id}`,
+          };
+          return {
+            id,
+            group: meta.group,
+            label: meta.label,
+            thumbUrl: `/viewer/assets/images/event/text_frame/${encodeURIComponent(id)}.png`,
+          };
+        });
+      items.sort((a, b) =>
+        (GROUP_ORDER[a.group] ?? 9) - (GROUP_ORDER[b.group] ?? 9) ||
+        a.id.localeCompare(b.id, 'en', { numeric: true }),
+      );
+      return {
+        type: 'text_frame',
+        total: items.length,
+        items: items.slice(start, start + max),
+      };
+    }
+
+    if (type === 'fg' || type === 'middleFg') {
+      const filtered = idx.fgItems.filter(item => {
+        if (category && category !== 'all' && item.group !== category) return false;
+        return matchScore(tokens, [item.id, item.zhLabel, item.desc, item.group]) > 0;
+      });
+      return {
+        type: 'fg',
+        total: filtered.length,
+        totalAll: idx.fgItems.length,
+        items: filtered.slice(start, start + max),
+      };
+    }
+
+    if (type === 'still') {
+      const filtered = idx.stillIds.filter(id => matchScore(tokens, [id]) > 0);
+      return {
+        type,
+        total: filtered.length,
+        items: filtered.slice(start, start + max).map(id => ({ id })),
+      };
+    }
+
+    throw new Error(`不支持的素材搜索类型：${type}`);
+  }
+
+  async getSpineAnimations(type, category, id) {
+    const key = `${type}/${category || 'stand'}/${id}`;
+    if (this._spineAnimCache.has(key)) return this._spineAnimCache.get(key);
+    const idx = await this._loadIndex();
+    const record = idx.charMap.get(key);
+    if (!record) throw new Error(`找不到 Spine 资源：${key}`);
+
+    const data = await safeReadJson(record.dataPath);
+    const names = Object.keys(data?.animations || {}).sort();
+    const groups = {
+      body: [],
+      face: [],
+      lip: [],
+      eye: [],
+      single: [],
+      other: [],
+      all: names,
+    };
+    for (const name of names) {
+      if (/^lip_/i.test(name)) groups.lip.push(name);
+      else if (/^face_/i.test(name)) groups.face.push(name);
+      else if (/^eye_/i.test(name)) groups.eye.push(name);
+      else if (/^(wait|idle|smile|angry|sad|surprise|shy|think|cheer|sigh|nod)/i.test(name)) groups.body.push(name);
+      else groups.other.push(name);
+    }
+    const comboEntry = idx.combosByCharId.get(String(id)) ||
+      (idx.spineItems.find(s => s.key === key)?.charKey ? idx.combosByCharKey[idx.spineItems.find(s => s.key === key).charKey] : null);
+    const result = {
+      key,
+      animations: groups,
+      recommendedCombos: (comboEntry?.top20Combos || []).filter(c =>
+        (!c.charAnim1 || names.includes(c.charAnim1)) &&
+        (!c.charAnim2 || c.charAnim2 === 'blank' || names.includes(c.charAnim2)),
+      ),
+    };
+    this._spineAnimCache.set(key, result);
+    return result;
+  }
+}

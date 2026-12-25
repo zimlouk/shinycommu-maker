@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="day">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>283 コミュ演出室 — ShinyColors Studio</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M16 2 L20 12 L30 16 L20 20 L16 30 L12 20 L2 16 L12 12 Z' fill='%23ff5fa3' stroke='%235c5160' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/web/studio.css">
+  <script type="module" src="/web/app.mjs"></script>
+</head>
+<body>
+  <!-- Slim enza Top Header -->
+  <header class="enza-header" role="banner">
+    <div class="header-left">
+      <div class="enza-brand" aria-label="283 Commu Studio">
+        <span class="enza-sparkle-mark" aria-hidden="true">✦</span>
+        <span class="enza-brand-title">283 コミュ演出室</span>
+      </div>
+      <div class="header-project">
+        <label class="sr-only" for="project-select">切换工程</label>
+        <select id="project-select" class="enza-select project-select" title="切换已保存工程"></select>
+        <label class="sr-only" for="project-title">作品标题</label>
+        <input id="project-title" class="enza-title-input" maxlength="120" placeholder="输入作品标题">
+        <span id="save-state" class="enza-status-pill" aria-live="polite">v1 · 已保存</span>
+      </div>
+    </div>
+
+    <div class="header-right">
+      <button id="btn-undo" class="enza-btn compact" type="button" title="撤销 (Ctrl+Z)" disabled>撤销</button>
+      <button id="btn-redo" class="enza-btn compact" type="button" title="重做 (Ctrl+Y)" disabled>重做</button>
+      <button id="btn-save" class="enza-btn compact" type="button" title="保存工程 (Ctrl+S)">保存</button>
+      <span class="header-divider" aria-hidden="true"></span>
+      <button id="btn-import" class="enza-btn compact" type="button">导入 / 新建</button>
+      <button id="btn-lint" class="enza-btn compact" type="button">
+        巡检<span id="lint-badge" class="enza-count-pill" hidden>0</span>
+      </button>
+      <button id="btn-snapshots" class="enza-btn compact" type="button">快照</button>
+      <div class="dropdown">
+        <button id="btn-export-menu" class="enza-btn compact" type="button" aria-haspopup="menu" aria-expanded="false">导出 ▾</button>
+        <div id="export-menu" class="enza-popover-menu" role="menu" hidden>
+          <button id="btn-export-json" role="menuitem" type="button">下载剧情 JSON</button>
+          <button id="btn-export-zip" role="menuitem" type="button">打包 Viewer ZIP</button>
+          <button id="btn-batch-voice" role="menuitem" type="button">批量匹配配音…</button>
+        </div>
+      </div>
+      <button id="btn-theme" class="enza-btn compact" type="button" title="切换昼光 / 夜幕主题">昼光</button>
+      <button id="btn-publish" class="enza-btn-pink ts-button" type="button">在 Viewer 打开 ↗</button>
+    </div>
+  </header>
+
+  <!-- SSE External Change Banner -->
+  <div id="sse-banner" class="enza-sse-banner" role="alert" hidden>
+    <span id="sse-banner-text">外部协作工具更新了当前工程。</span>
+    <div class="sse-banner-actions">
+      <button id="btn-sse-reload" class="enza-btn compact" type="button">载入最新版本</button>
+      <button id="btn-sse-dismiss" class="enza-btn compact" type="button">保留本地草稿</button>
+    </div>
+  </div>
+
+  <!-- Main Commu Cinema Workspace -->
+  <main id="workspace" class="commu-workspace" data-side="closed">
+    <!-- Upper Area: Hero Cinema Stage + enza HUD + Optional Collapsible Side Sheet -->
+    <section class="cinema-deck" aria-label="舞台演出区">
+      <div class="theater-column">
+        <!-- Clean Unobstructed 16:9 Live Stage -->
+        <div class="stage-assembly">
+          <div class="stage-bezel-wrap">
+            <div id="stage-frame" class="stage-frame">
+              <iframe id="stage-iframe" class="stage-iframe" title="ShinyScenarioViewer 实时舞台" allow="autoplay"></iframe>
+              <div id="stage-overlay" class="stage-overlay" aria-label="角色舞台定位层"></div>
+              <div id="stage-loading" class="stage-loading">正在启动 283 实机舞台…</div>
+              <div id="drag-hud" class="drag-hud" hidden></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Unified Single-Row Stage Control & Live Asset Bar (spans full theater width) -->
+        <div class="stage-bar">
+          <div class="stage-bar-controls" aria-label="播放与舞台显示">
+            <button id="btn-play-row" class="enza-btn-pink compact" type="button" title="从当前行实机播放 / 停止 (Space)">▶ 播放</button>
+            <button id="btn-hud-auto" class="enza-btn compact" type="button" aria-pressed="true" title="实机播放时开启 Viewer AUTO 自动推进">Auto ON</button>
+            <button id="btn-hud-cover" class="enza-btn compact" type="button" aria-pressed="true" title="显示 biuuu 风格底部中文翻译层">双语</button>
+            <button id="btn-hud-hideui" class="enza-btn compact" type="button" aria-pressed="false" title="隐藏对话框检查立绘与背景">隐UI</button>
+            <button id="btn-hud-green" class="enza-btn compact" type="button" aria-pressed="false" title="切换绿幕底色排查立绘边缘">绿幕</button>
+          </div>
+          <div id="stage-evidence" class="stage-evidence" aria-label="当前帧场景与快捷素材"></div>
+          <div id="stage-dock-reopen" class="stage-dock-reopen" hidden>
+            <button id="btn-hud-tune" class="enza-btn compact" type="button" title="展开右侧演出精调面板 (T)">演出精调</button>
+            <button id="btn-hud-log" class="enza-btn compact" type="button" title="展开右侧剧本ログ (L)">剧本ログ</button>
+          </div>
+        </div>
+
+        <!-- Always-Handy Live Dialogue Quick-Edit Ribbon (Zero-Friction Editing!) -->
+        <section id="dialogue-ribbon" class="dialogue-ribbon" aria-label="当前行快速台词编辑"></section>
+      </div>
+
+      <!-- Collapsible Right enza Panel (Deep Staging Inspector OR enza Log Sheet) -->
+      <aside id="side-dock" class="enza-side-dock" aria-label="演出精调与剧本全览" hidden>
+        <header class="side-dock-head">
+          <div class="side-dock-tabs" role="tablist">
+            <button id="tab-side-tune" class="enza-tab-btn" role="tab" aria-selected="true" type="button">演出精调</button>
+            <button id="tab-side-log" class="enza-tab-btn" role="tab" aria-selected="false" type="button">剧本ログ</button>
+          </div>
+          <button id="btn-side-close" class="enza-btn compact" type="button" title="收起右侧面板还原大舞台">收起 ✕</button>
+        </header>
+        <div id="side-dock-body" class="side-dock-body"></div>
+      </aside>
+    </section>
+
+    <!-- Bottom Full-Width Dock: enza Storyboard Filmstrip <-> Rhythm Timeline -->
+    <section id="bottom-dock" class="bottom-dock" aria-label="分镜胶片与节拍音轨">
+      <div class="dock-toolbar">
+        <div class="dock-left">
+          <div class="enza-seg-group" role="tablist" aria-label="底栏视图切换">
+            <button id="dock-mode-filmstrip" class="enza-seg-btn" role="tab" aria-selected="true" type="button">分镜胶片</button>
+            <button id="dock-mode-rhythm" class="enza-seg-btn" role="tab" aria-selected="false" type="button">节拍音轨</button>
+          </div>
+          <div id="act-tabs" class="act-tabs" role="tablist" aria-label="剧本分幕"></div>
+          <button id="btn-add-act" class="enza-btn compact" type="button" title="新增分幕">＋幕</button>
+        </div>
+
+        <div class="dock-right">
+          <div id="batch-bar" class="dock-batch-bar" hidden>
+            <span id="batch-count" class="enza-status-pill pill-pink">已选 0</span>
+            <button id="btn-batch-merge" class="enza-btn compact" type="button">合并</button>
+            <button id="btn-batch-frame" class="enza-btn compact" type="button">改框</button>
+            <button id="btn-batch-delete" class="enza-btn compact danger-ink" type="button">删所选</button>
+            <button id="btn-batch-clear" class="enza-btn compact" type="button">取消</button>
+          </div>
+          <div class="dock-row-ops">
+            <button id="btn-row-prev-move" class="enza-btn compact" type="button" title="左移/上移当前行 (Alt+↑)">◀ 移前</button>
+            <button id="btn-row-next-move" class="enza-btn compact" type="button" title="右移/下移当前行 (Alt+↓)">移后 ▶</button>
+            <button id="btn-row-split" class="enza-btn compact" type="button" title="将当前台词拆成两行">拆行</button>
+            <button id="btn-row-insert" class="enza-btn compact" type="button" title="在当前行后插入新台词">＋插行</button>
+            <button id="btn-hud-curtain" class="enza-btn compact" type="button" title="在当前行后插入黑幕渐入转场">＋黑幕</button>
+            <button id="btn-hud-wait" class="enza-btn compact" type="button" title="在当前行后插入 1 秒空镜停顿">＋停顿</button>
+            <button id="btn-row-delete" class="enza-btn compact danger-ink" type="button" title="删除当前行">删除</button>
+            <span class="header-divider" aria-hidden="true"></span>
+            <button id="btn-normalize-periods" class="enza-btn compact" type="button" title="一键移除全剧日文句末句号">去句号</button>
+            <button id="btn-sync-timing" class="enza-btn compact" type="button" title="按 slotMs 同步整轨 autoWaitTime">同步计时</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Mode A: Horizontal enza Commu Storyboard Filmstrip -->
+      <div id="filmstrip-view" class="filmstrip-scroll" role="list" aria-label="横向分镜胶片"></div>
+
+      <!-- Mode B: Proportional Audio & Slot Rhythm Timeline -->
+      <div id="rhythm-pane" class="rhythm-pane" hidden></div>
+    </section>
+  </main>
+
+  <!-- Slide-over Modal Drawer (BG / BGM / SE / Spine Pickers / Lint / Snapshots) -->
+  <div id="drawer-backdrop" class="drawer-backdrop" hidden></div>
+  <aside id="drawer" class="enza-drawer" role="dialog" aria-modal="true" aria-labelledby="drawer-title" hidden>
+    <header class="enza-drawer-header">
+      <div>
+        <span class="enza-capsule-tag" id="drawer-tag">283 素材库</span>
+        <h2 id="drawer-title">素材库</h2>
+        <p id="drawer-subtitle" class="drawer-subtitle"></p>
+      </div>
+      <button id="btn-drawer-close" class="enza-btn compact" type="button" aria-label="关闭面板">閉じる ✕</button>
+    </header>
+    <div id="drawer-body" class="drawer-body"></div>
+  </aside>
+
+  <!-- Modal Dialog (Import / New Project / Batch Voice) -->
+  <dialog id="studio-dialog" class="enza-dialog">
+    <header class="enza-drawer-header">
+      <div>
+        <span class="enza-capsule-tag">工程管理</span>
+        <h2 id="dialog-title">导入或新建工程</h2>
+      </div>
+      <button id="btn-dialog-close" class="enza-btn compact" type="button" aria-label="关闭">閉じる ✕</button>
+    </header>
+    <div id="dialog-body" class="dialog-body"></div>
+  </dialog>
+
+  <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
+</body>
+</html>
