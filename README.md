@@ -2,7 +2,7 @@
 
 ![シャニマスコミュ制作器 实机宣传海报](docs/images/hero-banner.png)
 
-> **感谢《アイドルマスター シャイニーカラーズ》（シャニマス），献给所有热爱 enza シャニマス 的同担（プロデューサー）们！**
+> **感谢《アイドルマスター シャイニーカラーズ》（シャニマス）**
 
 一款**尽可能还原 enza 原版コミュ体验**、且**原生内置 `stdio` MCP（AI Agent 协同友好）**的零依赖本地剧情制作工作台，以 [**AsaHikari/ShinyScenarioViewer**](https://github.com/AsaHikari/ShinyScenarioViewer) 为唯一实机渲染与播放真值。
 
