@@ -16,7 +16,7 @@ const SERVER_INFO = { name: 'shinycolors-studio', version: '2.0.0' };
 export const MCP_TOOLS = [
   {
     name: 'studio_list_projects',
-    description: '列出 ShinyColors Studio 中所有已保存的剧情工程（含 id、标题、revision、幕数、总行数与更新时间）。',
+    description: '列出 シャニマスコミュ制作器（ShinyCommu Maker）中所有已保存的剧情工程（含 id、标题、revision、幕数、总行数与更新时间）。',
     inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   },
   {

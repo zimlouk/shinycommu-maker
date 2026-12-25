@@ -7,6 +7,6 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo ShinyColors Studio  http://127.0.0.1:18897/
+echo ShinyCommu Maker  http://127.0.0.1:18897/
 node "%studio_dir%server.mjs" %*
 if errorlevel 1 pause

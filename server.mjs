@@ -561,6 +561,6 @@ if (isMain) {
   });
 
   server.listen(Number(values.port), '127.0.0.1', function () {
-    console.log(`ShinyColors Studio v2 http://127.0.0.1:${this.address().port}/`);
+    console.log(`ShinyCommu Maker (シャニマスコミュ制作器) http://127.0.0.1:${this.address().port}/`);
   });
 }

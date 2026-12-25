@@ -21,7 +21,7 @@ const IDOL_COLORS = {
 
 /**
  * Losslessly import a legacy .scpack directory (pack.json + stories/*.scproj.json + assets/*)
- * into ShinyColors Studio v2 format, ingesting all custom voice/bgm/se audio.
+ * into ShinyCommu Maker scenario project format, ingesting all custom voice/bgm/se audio.
  */
 export async function importScpack({
   scpackDir,

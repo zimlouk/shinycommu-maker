@@ -1,14 +1,14 @@
 {
-  "name": "shinycolors-studio",
-  "version": "2.0.0",
-  "description": "Zero-dependency enza THE iDOLM@STER SHINY COLORS visual scenario storyboard studio & local stdio MCP server powered by ShinyScenarioViewer.",
+  "name": "shinycommu-maker",
+  "version": "1.0.0",
+  "description": "シャニマスコミュ制作器 (ShinyCommu Maker) — Zero-dependency enza THE iDOLM@STER SHINY COLORS visual scenario storyboard studio & local stdio MCP server powered by ShinyScenarioViewer.",
   "type": "module",
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/zimlouk/shinycolors-studio.git"
+    "url": "https://github.com/zimlouk/shinycommu-maker.git"
   },
-  "homepage": "https://github.com/zimlouk/shinycolors-studio#readme",
+  "homepage": "https://github.com/zimlouk/shinycommu-maker#readme",
   "engines": {
     "node": ">=22.0.0"
   },
