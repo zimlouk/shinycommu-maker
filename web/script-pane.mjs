@@ -12,11 +12,17 @@ import {
 } from '/web/api.mjs';
 
 const TEXT_FRAMES = [
-  { id: '001', short: '001', label: '001 经典粉' },
-  { id: '002', short: '002', label: '002 晴空蓝' },
-  { id: '003', short: '003', label: '003 淡草绿' },
-  { id: 'off', short: 'OFF', label: '隐藏框' },
+  { id: '001', short: '001', label: '001 经典淡粉' },
+  { id: '002', short: '002', label: '002 晴空淡蓝' },
+  { id: '003', short: '003', label: '003 淡草浅绿' },
+  { id: 'off', short: 'OFF', label: '隐藏会话框' },
 ];
+
+function resolveCastDisplayName(project, charLabel) {
+  if (!charLabel) return '';
+  const hit = (project?.cast || []).find(c => c.charLabel === charLabel);
+  return hit?.speaker || charLabel;
+}
 
 export function createScriptPane(ctx) {
   const ribbonEl = document.getElementById('dialogue-ribbon');
@@ -92,21 +98,24 @@ export function createScriptPane(ctx) {
     return map;
   }
 
-  function summarizeCue(row) {
+  function summarizeCue(row, project) {
     const parts = [];
-    if (row.bg) parts.push(row.bg === 'off' ? '清背景' : `切景 ${row.bg}`);
-    if (row.bgm) parts.push(row.bgm === 'off' || row.bgm === 'fade_out' ? `配乐 ${row.bgm}` : '切配乐');
-    if (row.se) parts.push(`音效 ${row.se}`);
+    if (row.bg) parts.push(row.bg === 'off' ? '清背景' : `切景 ${ctx.resolveAssetLabel?.('bg', row.bg) || row.bg}`);
+    if (row.bgm) parts.push(row.bgm === 'off' || row.bgm === 'fade_out' ? `配乐停止` : '切配乐');
+    if (row.se) parts.push(`音效 ${project?.media?.se?.[row.se]?.title || row.se}`);
     if (row.charLabel) {
+      const disp = resolveCastDisplayName(project, row.charLabel);
       const isExit = row.charEffect?.type === 'to' && row.charEffect.alpha === 0;
       const isEnter = row.charEffect?.type === 'from' && row.charEffect.alpha === 0;
-      parts.push(`${row.charLabel} ${isExit ? '退场' : (isEnter ? '入场' : '动作')}`);
+      parts.push(`${disp} ${isExit ? '退场' : (isEnter ? '入场' : '动作')}`);
     }
     if (row.effectTarget?.type === 'rect') parts.push(row.effectTarget.color === '#ffffff' ? '白幕' : '黑幕');
     if (row.waitType === 'time' && row.waitTime) parts.push(`停顿 ${row.waitTime}ms`);
     if (row.select) parts.push(`选项：${row.select}`);
     return parts.join(' · ') || '空演出行';
   }
+
+  let activeCommitTiming = null;
 
   // ── 1. Always-Handy Live Dialogue Quick-Edit Ribbon ────────
   function renderDialogueRibbon({ force = false } = {}) {
@@ -135,26 +144,31 @@ export function createScriptPane(ctx) {
     const listId = `ribbon-speakers-${row.uid}`;
     const jaVal = japanese(row).replace(/\r\n/g, '\n');
     const cnVal = chinese(row).replace(/[\r\n]+/g, ' ');
-    const frameId = row.textFrame || '001';
     const voiceMeta = row.voice ? project.media?.voice?.[row.voice] : null;
     const voiceUrl = mediaAudioUrl('voice', row.voice);
+    const baseWait = project.settings?.viewerAutoBaseWaitMs ?? 800;
     const isSlot = typeof row._studio?.slotMs === 'number';
-    const timingLabel = isSlot ? '槽位 ms' : (row.waitType === 'time' ? '停顿 ms' : 'AUTO ms');
-    const timingVal = isSlot ? row._studio.slotMs : (row.waitType === 'time' ? (row.waitTime ?? '') : (row.autoWaitTime ?? ''));
+    const isPauseRow = !isSlot && row.waitType === 'time';
+    const timingLabel = isSlot ? '槽位时长' : (isPauseRow ? '停顿时长' : 'AUTO 等待');
+    const timingHint = isSlot
+      ? `整句对齐总时长（含 ${baseWait}ms 基础等待，换算为 autoWaitTime）`
+      : (isPauseRow
+        ? '空镜 / 过场停顿等待时间（waitTime，对应胶片上的「停 xxxx ms」）'
+        : 'AUTO 模式下本句播完后额外等待翻页的时间（autoWaitTime）');
+    const timingVal = isSlot ? row._studio.slotMs : (isPauseRow ? (row.waitTime ?? '') : (row.autoWaitTime ?? ''));
 
-    const isCustomFrame = frameId && !['001', '002', '003', 'off'].includes(frameId);
     ribbonEl.innerHTML = `
       <div class="ribbon-cell">
         <span class="ribbon-label"><span>说话人 · #${ctx.getSelectedFlatIndex() + 1}</span></span>
         <input class="ribbon-input" type="text" data-r="speaker" list="${listId}" value="${escapeHtml(row.speaker || '')}" placeholder="旁白/留空">
         <datalist id="${listId}">${castNames.map(n => `<option value="${escapeHtml(n)}"></option>`).join('')}</datalist>
-        <select class="ribbon-select" data-r="textCtrl" aria-label="推进方式" style="height:24px;padding:0 6px;font-size:11.5px">
-          <option value="">默认清屏等点</option>
-          <option value="p">p 清屏等待</option>
-          <option value="l">l 换行等待</option>
-          <option value="r">r 换行续播</option>
-          <option value="n">n 同行续播</option>
-          <option value="cm">cm 清屏续播</option>
+        <select class="ribbon-select" data-r="textCtrl" aria-label="台词翻页方式" style="height:24px;padding:0 6px;font-size:11.5px">
+          <option value="">默认 · 说完等点击翻页</option>
+          <option value="p">说完等点击翻页</option>
+          <option value="l">说完等点击换行</option>
+          <option value="r">自动换行继续播</option>
+          <option value="n">同行接着继续播</option>
+          <option value="cm">自动清屏继续播</option>
         </select>
       </div>
 
@@ -169,12 +183,13 @@ export function createScriptPane(ctx) {
       </div>
 
       <div class="ribbon-tools">
-        <div class="ribbon-tools-row">
-          <div class="ribbon-frame-mini" role="group" aria-label="台词框样式">
-            ${TEXT_FRAMES.map(f => `<button type="button" class="ribbon-frame-btn" data-frame="${f.id}" aria-pressed="${String(frameId === f.id)}" title="${f.label}">${f.short}</button>`).join('')}
-            <button type="button" class="ribbon-frame-btn" data-r="more-frames" aria-pressed="${String(isCustomFrame)}" title="浏览全量 38 种原版 enza 对话框颜色">${isCustomFrame ? `框${escapeHtml(frameId)}▾` : '全部▾'}</button>
+        <div class="ribbon-tools-row ribbon-timing-row" title="${escapeHtml(timingHint)}">
+          <span class="ribbon-timing-tag">${escapeHtml(timingLabel)}</span>
+          <div class="ribbon-timing-field">
+            <input class="ribbon-ms-input" type="number" step="50" min="0" data-r="timing" value="${timingVal}" placeholder="默认">
+            <span class="ribbon-timing-unit">ms</span>
           </div>
-          <input class="ribbon-ms-input" type="number" step="50" min="0" data-r="timing" value="${timingVal}" title="${timingLabel}" placeholder="${timingLabel}">
+          <button type="button" class="enza-btn compact ribbon-apply-btn" data-r="apply-timing" title="点击或按 Enter 立即生效">确认</button>
         </div>
         <div class="ribbon-tools-row">
           ${voiceUrl ? `<button type="button" class="enza-btn compact" data-r="v-play">${audition.activeKey === `voice:${row.voice}` ? '■ 停' : `▶ ${voiceMeta?.durationMs ? formatMs(voiceMeta.durationMs) : '试听'}`}</button>` : ''}
@@ -192,7 +207,51 @@ export function createScriptPane(ctx) {
     const jaInp = ribbonEl.querySelector('[data-r="ja"]');
     const cnInp = ribbonEl.querySelector('[data-r="cn"]');
     const timeInp = ribbonEl.querySelector('[data-r="timing"]');
+    const applyTimingBtn = ribbonEl.querySelector('[data-r="apply-timing"]');
     const vFile = ribbonEl.querySelector('[data-r="v-file"]');
+    let committedTimingText = String(timingVal ?? '');
+
+    const syncTimingDirty = () => {
+      if (!applyTimingBtn) return;
+      const dirty = timeInp.value.trim() !== committedTimingText;
+      if (dirty) applyTimingBtn.dataset.dirty = 'true';
+      else delete applyTimingBtn.dataset.dirty;
+    };
+
+    const commitTiming = ({ notify = false } = {}) => {
+      const raw = timeInp.value.trim();
+      const num = raw === '' ? undefined : Math.max(0, Math.round(Number(raw)));
+      if (raw !== '' && !Number.isFinite(num)) {
+        ctx.toast('请输入有效的非负毫秒数', 'error');
+        return;
+      }
+      if (raw === committedTimingText) {
+        if (notify) ctx.toast(`${timingLabel}当前已是 ${num != null ? `${num} ms` : '默认'}`);
+        return;
+      }
+      committedTimingText = num == null ? '' : String(num);
+      timeInp.value = committedTimingText;
+      syncTimingDirty();
+      if (isSlot) {
+        const studio = { ...(row._studio || {}) };
+        if (num === undefined) delete studio.slotMs;
+        else studio.slotMs = num;
+        ctx.patchSelectedRow({
+          _studio: Object.keys(studio).length ? studio : undefined,
+          ...(num ? { autoWaitTime: Math.max(1, num - baseWait) } : {}),
+        }, '调整槽位时长');
+      } else if (isPauseRow) {
+        ctx.patchSelectedRow(num ? { waitType: 'time', waitTime: num } : { waitType: undefined, waitTime: undefined }, '调整停顿时长');
+      } else {
+        ctx.patchSelectedRow({ autoWaitTime: num }, '调整 AUTO 等待');
+      }
+      if (notify) ctx.toast(`已生效：${timingLabel} ${num != null ? `${num} ms` : '默认'}`, 'ok');
+    };
+    activeCommitTiming = () => {
+      if (timeInp.isConnected && timeInp.value.trim() !== committedTimingText) {
+        commitTiming({ notify: false });
+      }
+    };
 
     const syncCardPreview = () => {
       const updated = ctx.getSelectedRow();
@@ -204,7 +263,7 @@ export function createScriptPane(ctx) {
         const jaEl = card.querySelector('.film-ja');
         const cnEl = card.querySelector('.film-cn');
         const spkEl = card.querySelector('.film-speaker-badge');
-        if (jaEl) jaEl.textContent = j || summarizeCue(updated);
+        if (jaEl) jaEl.textContent = j || summarizeCue(updated, project);
         if (cnEl) cnEl.textContent = c || '';
         if (spkEl) spkEl.textContent = updated.speaker || (dialogue(updated) ? '旁白' : '演出');
       }
@@ -236,21 +295,11 @@ export function createScriptPane(ctx) {
       syncCardPreview();
     });
 
-    timeInp.addEventListener('change', () => {
-      const baseWait = project.settings?.viewerAutoBaseWaitMs ?? 800;
-      const num = timeInp.value === '' ? undefined : Math.max(0, Math.round(Number(timeInp.value)));
-      if (isSlot) {
-        const studio = { ...(row._studio || {}) };
-        if (num === undefined) delete studio.slotMs;
-        else studio.slotMs = num;
-        ctx.patchSelectedRow({
-          _studio: Object.keys(studio).length ? studio : undefined,
-          ...(num ? { autoWaitTime: Math.max(1, num - baseWait) } : {}),
-        }, '调整槽位时长', { keepDom: true });
-      } else if (row.waitType === 'time') {
-        ctx.patchSelectedRow(num ? { waitType: 'time', waitTime: num } : { waitType: undefined, waitTime: undefined }, '调整停顿时长', { keepDom: true });
-      } else {
-        ctx.patchSelectedRow({ autoWaitTime: num }, '调整 AUTO 等待', { keepDom: true });
+    timeInp.addEventListener('input', syncTimingDirty);
+    timeInp.addEventListener('keydown', ev => {
+      if (ev.key === 'Enter') {
+        ev.preventDefault();
+        commitTiming({ notify: true });
       }
     });
 
@@ -269,15 +318,10 @@ export function createScriptPane(ctx) {
     vFile.addEventListener('change', () => uploadVoiceFile(vFile.files?.[0]));
 
     ribbonEl.onclick = ev => {
-      const fBtn = ev.target.closest('button[data-frame]');
-      if (fBtn) {
-        ctx.patchSelectedRow({ textFrame: fBtn.dataset.frame }, '切换台词框');
-        return;
-      }
       const act = ev.target.closest('button[data-r]')?.dataset.r;
-      if (act === 'v-play') audition.toggle(`voice:${row.voice}`, voiceUrl);
+      if (act === 'apply-timing') commitTiming({ notify: true });
+      else if (act === 'v-play') audition.toggle(`voice:${row.voice}`, voiceUrl);
       else if (act === 'v-pick') vFile.click();
-      else if (act === 'more-frames') ctx.openPicker('text_frame');
       else if (act === 'insert-next') {
         ctx.insertRowAfterSelected({ speaker: row.speaker || '', text: '' });
         requestAnimationFrame(() => ribbonEl.querySelector('[data-r="ja"]')?.focus());
@@ -439,7 +483,7 @@ export function createScriptPane(ctx) {
         </div>
         <div class="film-card-body">
           <div>
-            <div class="film-ja">${escapeHtml(ja || summarizeCue(row))}</div>
+            <div class="film-ja">${escapeHtml(ja || summarizeCue(row, project))}</div>
             ${cn ? `<div class="film-cn">${escapeHtml(cn)}</div>` : ''}
           </div>
           ${tags.length ? `<div class="film-tags">${tags.join('')}</div>` : ''}
@@ -533,9 +577,11 @@ export function createScriptPane(ctx) {
     `;
     const charRow = document.createElement('div');
     charRow.className = 'asset-row';
+    const charDisplayName = resolveCastDisplayName(project, row.charLabel);
+    const catNameMap = { stand: '常规立绘', stand_costume: '服装立绘', stand_jersey: '运动服立绘', stand_silhouette: '剪影立绘' };
     const spineSummary = row.charId
-      ? `${row.charLabel || ''} (${row.charType || 'characters'}/${row.charCategory || 'stand'}/${row.charId})`
-      : (row.charLabel ? `控制角色：${row.charLabel}` : '本行未指定立绘指令');
+      ? `${charDisplayName || '角色'} · ${catNameMap[row.charCategory || 'stand'] || '立绘'} (${row.charId})`
+      : (row.charLabel ? `控制角色：${charDisplayName}` : '本行未指定立绘演出');
     charRow.innerHTML = `
       <span class="asset-row-info">${escapeHtml(spineSummary)}</span>
       <button type="button" class="enza-btn compact" data-c="pick">选立绘</button>
@@ -622,10 +668,10 @@ export function createScriptPane(ctx) {
     animGrid.className = 'field-grid';
     animGrid.style.marginTop = '6px';
     const animDefs = [
-      { k: 'charAnim1', label: '待机 (Anim1)', list: 'body' },
-      { k: 'charAnim2', label: '表情 (Anim2)', list: 'face' },
-      { k: 'charAnim3', label: '单次动作 (Anim3)', list: 'all' },
-      { k: 'charLipAnim', label: '口型 (Lip)', list: 'lip' },
+      { k: 'charAnim1', label: '待机姿势', list: 'body' },
+      { k: 'charAnim2', label: '面部表情', list: 'face' },
+      { k: 'charAnim3', label: '单次动作', list: 'all' },
+      { k: 'charLipAnim', label: '口型动作', list: 'lip' },
     ];
     for (const af of animDefs) {
       const dlId = `dl-side-${af.k}-${row.uid}`;
@@ -700,10 +746,11 @@ export function createScriptPane(ctx) {
     `;
     const bgRow = document.createElement('div');
     bgRow.className = 'asset-row';
+    const bgTitle = row.bg === 'off' ? '黑屏' : (row.bg ? (ctx.resolveAssetLabel?.('bg', row.bg) || row.bg) : '沿用上一行');
     bgRow.innerHTML = `
       ${row.bg && row.bg !== 'off' ? `<img class="evidence-thumb" src="${bgThumbUrl(row.bg)}" alt="">` : ''}
-      <span class="asset-row-info">背景：${escapeHtml(row.bg || '沿用上一行')}</span>
-      <button type="button" class="enza-btn compact" data-s="bg">选景</button>
+      <span class="asset-row-info">背景：${escapeHtml(bgTitle)}</span>
+      <button type="button" class="enza-btn compact" data-s="bg">选背景</button>
       <button type="button" class="enza-btn compact" data-s="bg-off">黑屏</button>
       ${row.bg ? `<button type="button" class="enza-btn compact danger-ink" data-s="bg-clear">清</button>` : ''}
     `;
@@ -717,20 +764,22 @@ export function createScriptPane(ctx) {
 
     const bgmRow = document.createElement('div');
     bgmRow.className = 'asset-row';
-    const bgmTitle = row.bgm ? (project.media?.bgm?.[row.bgm]?.title || row.bgm) : '沿用上一行';
+    const bgmTitle = row.bgm === 'off' || row.bgm === 'fade_out'
+      ? '停止 / 淡出'
+      : (row.bgm ? (project.media?.bgm?.[row.bgm]?.title || ctx.resolveAssetLabel?.('bgm', row.bgm) || row.bgm) : '沿用上一行');
     bgmRow.innerHTML = `
-      <span class="asset-row-info">BGM：${escapeHtml(bgmTitle)}</span>
+      <span class="asset-row-info">配乐：${escapeHtml(bgmTitle)}</span>
       <button type="button" class="enza-btn compact ${row.bgmLoop === false ? 'active' : ''}" data-s="bgm-once" title="关闭循环（整轨/单次广播必选）">单次</button>
-      <button type="button" class="enza-btn compact" data-s="bgm">选乐</button>
+      <button type="button" class="enza-btn compact" data-s="bgm">选配乐</button>
       <button type="button" class="enza-btn compact" data-s="bgm-fade">淡出</button>
       ${row.bgm ? `<button type="button" class="enza-btn compact danger-ink" data-s="bgm-clear">清</button>` : ''}
     `;
     bgmRow.addEventListener('click', ev => {
       const s = ev.target.closest('button[data-s]')?.dataset.s;
       if (s === 'bgm') ctx.openPicker('bgm');
-      else if (s === 'bgm-once') ctx.patchSelectedRow({ bgmLoop: row.bgmLoop === false ? undefined : false }, '切换 BGM 单次');
-      else if (s === 'bgm-fade') ctx.patchSelectedRow({ bgm: 'fade_out', bgmFadeTime: 800 }, 'BGM 淡出');
-      else if (s === 'bgm-clear') ctx.patchSelectedRow({ bgm: undefined, bgmLoop: undefined, bgmFadeTime: undefined }, '清除 BGM');
+      else if (s === 'bgm-once') ctx.patchSelectedRow({ bgmLoop: row.bgmLoop === false ? undefined : false }, '切换配乐单次');
+      else if (s === 'bgm-fade') ctx.patchSelectedRow({ bgm: 'fade_out', bgmFadeTime: 800 }, '配乐淡出');
+      else if (s === 'bgm-clear') ctx.patchSelectedRow({ bgm: undefined, bgmLoop: undefined, bgmFadeTime: undefined }, '清除配乐');
     });
     sceneGroup.appendChild(bgmRow);
 
@@ -738,7 +787,7 @@ export function createScriptPane(ctx) {
     seRow.className = 'asset-row';
     const seUrl = mediaAudioUrl('se', row.se);
     seRow.innerHTML = `
-      <span class="asset-row-info">音效 SE：${escapeHtml(row.se ? (project.media?.se?.[row.se]?.title || row.se) : '无')}</span>
+      <span class="asset-row-info">音效：${escapeHtml(row.se ? (project.media?.se?.[row.se]?.title || row.se) : '无')}</span>
       ${seUrl ? `<button type="button" class="enza-btn compact" data-s="se-play">听</button>` : ''}
       <button type="button" class="enza-btn compact" data-s="se">选音效</button>
       ${row.se ? `<button type="button" class="enza-btn compact danger-ink" data-s="se-clear">清</button>` : ''}
@@ -753,12 +802,14 @@ export function createScriptPane(ctx) {
 
     const fgRow = document.createElement('div');
     fgRow.className = 'asset-row';
-    const fgSummary = row.fg
-      ? `前景 fg：${row.fg}`
-      : (row.middleFg ? `中景 middleFg：${row.middleFg}` : '叠加层：无（沿用上一行）');
+    const fgTitle = row.fg === 'off' ? '已关闭' : (row.fg ? (ctx.resolveAssetLabel?.('fg', row.fg) || row.fg) : null);
+    const midFgTitle = row.middleFg === 'off' ? '已关闭' : (row.middleFg ? (ctx.resolveAssetLabel?.('fg', row.middleFg) || row.middleFg) : null);
+    const fgSummary = fgTitle
+      ? `前景层：${fgTitle}`
+      : (midFgTitle ? `中景层：${midFgTitle}` : '前景叠加：无（沿用上一行）');
     fgRow.innerHTML = `
       <span class="asset-row-info">${escapeHtml(fgSummary)}</span>
-      <button type="button" class="enza-btn compact" data-s="fg-pick">滤镜 / 叠加层</button>
+      <button type="button" class="enza-btn compact" data-s="fg-pick">前景 / 叠加层</button>
       ${row.fg || row.middleFg ? `<button type="button" class="enza-btn compact danger-ink" data-s="fg-clear">清</button>` : ''}
     `;
     fgRow.addEventListener('click', ev => {
@@ -776,8 +827,8 @@ export function createScriptPane(ctx) {
     const flashbackPills = document.createElement('div');
     flashbackPills.className = 'combo-pills';
     for (const fp of [
-      { label: '暖棕回忆(fg)', patch: { fg: '001921', fgEffect: 'fade', fgEffectTime: 1000 } },
-      { label: '冷灰回想(fg)', patch: { fg: '001923', fgEffect: 'fade', fgEffectTime: 1000 } },
+      { label: '暖棕回忆', patch: { fg: '001921', fgEffect: 'fade', fgEffectTime: 1000 } },
+      { label: '冷灰回想', patch: { fg: '001923', fgEffect: 'fade', fgEffectTime: 1000 } },
       { label: '暖棕薄雾', patch: { fg: '001922', fgEffect: 'fade', fgEffectTime: 1000 } },
       { label: '扫描线(中景)', patch: { middleFg: '004731', middleFgEffect: 'fade', middleFgEffectTime: 800 } },
       { label: '关闭前景', patch: { fg: 'off' } },
@@ -820,24 +871,24 @@ export function createScriptPane(ctx) {
       <div class="enza-section-head">
         <span class="enza-capsule-tag">开场章节标题弹窗</span>
         <span class="enza-dotted-rule"></span>
-        <button type="button" class="enza-btn-pink compact" data-popup-preview>✦ 舞台试看</button>
+        <button type="button" class="enza-btn-pink compact" data-popup-preview>✦ 弹出测试</button>
       </div>
       <label class="popup-toggle-row">
         <input type="checkbox" id="chk-popup-enabled" ${popupCfg.enabled ? 'checked' : ''}>
         <span>开播时在左上角弹出原版章节标题卡片</span>
       </label>
       <div class="field">
-        <span class="field-label">章节标题（留空时试看默认用作品标题）</span>
+        <span class="field-label">章节标题（留空时弹出测试默认用作品标题）</span>
         <input type="text" id="inp-popup-name" maxlength="80" value="${escapeHtml(popupCfg.name || '')}" placeholder="${escapeHtml(project.title || '例如：秋香る')}">
       </div>
       <div class="combo-pills" data-popup-types></div>
       <div class="popup-icon-row">
         <div class="popup-icon-preview">${curPopupIconUrl ? `<img src="${curPopupIconUrl}" alt="">` : '<span>无图</span>'}</div>
         <div class="popup-icon-meta">
-          <div class="popup-icon-label">${escapeHtml(popupCfg.cardId || (popupCfg.iconAsset ? popupCfg.iconAsset.split('/').pop() : '未选择左侧卡图'))}</div>
+          <div class="popup-icon-label">${escapeHtml(popupCfg.cardId || (popupCfg.iconAsset ? popupCfg.iconAsset.split('/').pop() : '无图模式（紧凑弹窗）'))}</div>
           <div class="popup-icon-actions">
             <button type="button" class="enza-btn compact" data-popup-pick>选卡图 / 传图</button>
-            ${popupCfg.iconAsset || popupCfg.cardId ? '<button type="button" class="enza-btn compact danger-ink" data-popup-clear>清图</button>' : ''}
+            ${popupCfg.iconAsset || popupCfg.cardId ? '<button type="button" class="enza-btn compact danger-ink" data-popup-clear>设为无图</button>' : ''}
           </div>
         </div>
       </div>
@@ -854,10 +905,10 @@ export function createScriptPane(ctx) {
     });
     const typesWrap = popupGroup.querySelector('[data-popup-types]');
     for (const tp of [
-      { id: 'idol', label: 'アイドル (idol)' },
-      { id: 'support', label: 'サポート (support)' },
-      { id: 'produce', label: 'プロデュース (produce)' },
-      { id: 'after', label: 'True End (after)' },
+      { id: 'idol', label: '偶像剧情' },
+      { id: 'support', label: '支援剧情' },
+      { id: 'produce', label: '培育剧情' },
+      { id: 'after', label: 'True End' },
     ]) {
       const b = document.createElement('button');
       b.type = 'button';
@@ -879,9 +930,9 @@ export function createScriptPane(ctx) {
     frameGroup.className = 'enza-group';
     frameGroup.innerHTML = `
       <div class="enza-section-head">
-        <span class="enza-capsule-tag">台词框 · 计时 · 分支</span>
+        <span class="enza-capsule-tag">会话框 · 计时 · 分支</span>
         <span class="enza-dotted-rule"></span>
-        <button type="button" class="enza-btn compact" data-open-frames>全部 38 种框色 ▾</button>
+        <button type="button" class="enza-btn compact" data-open-frames>全部 38 种样式 ▾</button>
       </div>
     `;
     frameGroup.querySelector('[data-open-frames]').addEventListener('click', () => ctx.openPicker('text_frame'));
@@ -895,7 +946,7 @@ export function createScriptPane(ctx) {
       b.innerHTML = f.id !== 'off'
         ? `<img src="${textFrameUrl(f.id)}" alt=""><span>${f.label}</span>`
         : `<span style="height:22px;display:grid;place-items:center">OFF</span><span>${f.label}</span>`;
-      b.addEventListener('click', () => ctx.patchSelectedRow({ textFrame: f.id }, '设置台词框'));
+      b.addEventListener('click', () => ctx.patchSelectedRow({ textFrame: f.id }, '设置会话框'));
       frameGrid.appendChild(b);
     }
     frameGroup.appendChild(frameGrid);
@@ -904,9 +955,9 @@ export function createScriptPane(ctx) {
     const timingGrid = document.createElement('div');
     timingGrid.className = 'field-grid cols-3';
     timingGrid.innerHTML = `
-      <label class="field"><span class="field-label">slotMs</span><input type="number" step="50" data-t="slotMs" value="${row._studio?.slotMs ?? ''}" placeholder="槽位"></label>
-      <label class="field"><span class="field-label">AUTO 附加</span><input type="number" step="50" data-t="autoWaitTime" value="${row.autoWaitTime ?? ''}" placeholder="slot-${baseWait}"></label>
-      <label class="field"><span class="field-label">waitTime</span><input type="number" step="100" data-t="waitTime" value="${row.waitTime ?? ''}" placeholder="空镜"></label>
+      <label class="field" title="整轨节拍对齐槽位总时长（含 ${baseWait}ms 基础等待）"><span class="field-label">槽位总时长 ms</span><input type="number" step="50" data-t="slotMs" value="${row._studio?.slotMs ?? ''}" placeholder="槽位"></label>
+      <label class="field" title="自动播放本句结束后额外等待翻页的毫秒数"><span class="field-label">自动等待 ms</span><input type="number" step="50" data-t="autoWaitTime" value="${row.autoWaitTime ?? ''}" placeholder="自动换算"></label>
+      <label class="field" title="空镜/过场行停顿毫秒数（胶片显示「停 xxxx ms」）"><span class="field-label">空镜停顿 ms</span><input type="number" step="100" data-t="waitTime" value="${row.waitTime ?? ''}" placeholder="停顿"></label>
     `;
     timingGrid.addEventListener('change', ev => {
       const k = ev.target.dataset.t;
@@ -927,9 +978,9 @@ export function createScriptPane(ctx) {
     const branchGrid = document.createElement('div');
     branchGrid.className = 'field-grid';
     branchGrid.innerHTML = `
-      <label class="field"><span class="field-label">标签 label</span><input type="text" data-ex="label" value="${escapeHtml(row.label || '')}"></label>
-      <label class="field"><span class="field-label">跳转 nextLabel</span><input type="text" data-ex="nextLabel" value="${escapeHtml(row.nextLabel || '')}"></label>
-      <label class="field full"><span class="field-label">分支选项 (select)</span><input type="text" data-ex="select" value="${escapeHtml(row.select || '')}"></label>
+      <label class="field"><span class="field-label">跳转标记</span><input type="text" data-ex="label" value="${escapeHtml(row.label || '')}" placeholder="供选项跳到此处"></label>
+      <label class="field"><span class="field-label">跳转目标</span><input type="text" data-ex="nextLabel" value="${escapeHtml(row.nextLabel || '')}" placeholder="填写目标标记名"></label>
+      <label class="field full"><span class="field-label">分支选项文字</span><input type="text" data-ex="select" value="${escapeHtml(row.select || '')}" placeholder="玩家可见的选项按钮文字"></label>
       <label class="field full"><span class="field-label">导演备注（不写入游戏）</span><input type="text" data-ex="note" value="${escapeHtml(row._studio?.note || '')}"></label>
     `;
     branchGrid.addEventListener('change', ev => {
@@ -1057,7 +1108,7 @@ export function createScriptPane(ctx) {
             ${row.speaker ? `<span class="log-speaker">${escapeHtml(row.speaker)}</span>` : ''}
             ${issues.length ? `<span class="cue-tag ${issues.some(i => i.severity === 'error') ? 'err' : 'warn'}">${issues.length} 项</span>` : ''}
           </div>
-          <div class="log-ja">${escapeHtml(japanese(row) || summarizeCue(row))}</div>
+          <div class="log-ja">${escapeHtml(japanese(row) || summarizeCue(row, project))}</div>
           ${chinese(row) ? `<div class="log-cn">${escapeHtml(chinese(row))}</div>` : ''}
         </div>
       `;
@@ -1077,6 +1128,7 @@ export function createScriptPane(ctx) {
       if (!keepDom || (updateRibbon && !sideBody.contains(document.activeElement))) renderSideDock();
     },
     renderActs,
+    flushPendingTiming: () => { if (activeCommitTiming) activeCommitTiming(); },
     openTune: () => setSideMode('tune'),
     openLog: () => setSideMode('log'),
     closeSide: () => setSideMode(null),

@@ -49,6 +49,7 @@ export function createStagePane(ctx) {
   let optTransCover = true;
   let optHideUi = false;
   let optGreen = false;
+  let popupPreviewActive = false;
   let stageCharacters = [];
   let draggingCharLabel = null;
   const overlayBoxes = new Map();
@@ -56,6 +57,8 @@ export function createStagePane(ctx) {
   let scrubTimer = null;
   const bgLabelCache = new Map();
   const bgmLabelCache = new Map();
+  const fgLabelCache = new Map();
+  const textFrameLabelCache = new Map();
 
   function postToBridge(msg) {
     if (!iframe.contentWindow) return;
@@ -68,7 +71,7 @@ export function createStagePane(ctx) {
 
   function syncHudVisuals() {
     btnAuto.setAttribute('aria-pressed', String(optAuto));
-    btnAuto.textContent = optAuto ? 'Auto ON' : 'Auto OFF';
+    btnAuto.textContent = optAuto ? '自动' : '手动';
     btnCover.setAttribute('aria-pressed', String(optTransCover));
     btnHideUi.setAttribute('aria-pressed', String(optHideUi));
     btnGreen.setAttribute('aria-pressed', String(optGreen));
@@ -76,7 +79,7 @@ export function createStagePane(ctx) {
 
   function syncOptions() {
     syncHudVisuals();
-    overlay.hidden = optHideUi;
+    overlay.hidden = optHideUi || popupPreviewActive;
     postToBridge({
       type: 'studio:setOptions',
       transCover: optTransCover,
@@ -112,6 +115,7 @@ export function createStagePane(ctx) {
       postToBridge({ type: 'studio:stop' });
       return;
     }
+    ctx.flushPendingTiming?.();
     audition.stop();
     const startFlatIndex = ctx.getSelectedFlatIndex();
     const built = buildStartFromRowTracks(project, startFlatIndex, { includeBgm: true });
@@ -304,6 +308,7 @@ export function createStagePane(ctx) {
     const bgBtn = document.createElement('button');
     bgBtn.type = 'button';
     bgBtn.className = 'evidence-pill';
+    bgBtn.dataset.pill = 'bg';
     bgBtn.title = '点击打开背景库切换场景';
     const bgId = snapshot.bg;
     if (bgId) {
@@ -314,13 +319,14 @@ export function createStagePane(ctx) {
       bgBtn.appendChild(img);
     }
     const bgLabel = bgId ? (bgLabelCache.get(bgId) || bgId) : '未设背景';
-    bgBtn.insertAdjacentHTML('beforeend', `<span class="evidence-k">景</span><span class="evidence-v">${escapeHtml(bgLabel)}</span>`);
+    bgBtn.insertAdjacentHTML('beforeend', `<span class="evidence-k">背景</span><span class="evidence-v">${escapeHtml(bgLabel)}</span>`);
     bgBtn.addEventListener('click', () => ctx.openPicker('bg'));
     evidenceEl.appendChild(bgBtn);
 
     // 2. Current BGM pill + inline audition
     const bgmPill = document.createElement('div');
     bgmPill.className = 'evidence-pill';
+    bgmPill.dataset.pill = 'bgm';
     const bgmId = snapshot.bgm;
     const customBgm = bgmId ? project.media?.bgm?.[bgmId] : null;
     const bgmLabel = bgmId
@@ -328,8 +334,8 @@ export function createStagePane(ctx) {
       : '静音';
     const bgmPick = document.createElement('button');
     bgmPick.type = 'button';
-    bgmPick.style.cssText = 'border:0;background:transparent;display:inline-flex;align-items:center;gap:5px;padding:0 2px;';
-    bgmPick.innerHTML = `<span class="evidence-k">♫</span><span class="evidence-v">${escapeHtml(bgmLabel)}</span>`;
+    bgmPick.style.cssText = 'border:0;background:transparent;display:inline-flex;align-items:center;gap:4px;padding:0 2px;min-width:0;';
+    bgmPick.innerHTML = `<span class="evidence-k">配乐</span><span class="evidence-v">${escapeHtml(bgmLabel)}</span>`;
     bgmPick.addEventListener('click', () => ctx.openPicker('bgm'));
     bgmPill.appendChild(bgmPick);
     if (bgmId) {
@@ -348,11 +354,12 @@ export function createStagePane(ctx) {
     }
     evidenceEl.appendChild(bgmPill);
 
-    // 3. TextFrame visual pill (opens full 38-color enza Dialogue Frame Gallery!)
+    // 3. TextFrame visual pill (single source of truth on stage bar, opens full 38-style gallery!)
     const frameBtn = document.createElement('button');
     frameBtn.type = 'button';
     frameBtn.className = 'evidence-pill';
-    frameBtn.title = '点击打开全量 38 种原版 enza 对话框样式库';
+    frameBtn.dataset.pill = 'frame';
+    frameBtn.title = '点击打开全量 38 种原版 enza 会话框样式库';
     const frameId = snapshot.textFrame || '001';
     if (frameId !== 'off') {
       const img = document.createElement('img');
@@ -361,15 +368,18 @@ export function createStagePane(ctx) {
       img.alt = '';
       frameBtn.appendChild(img);
     }
-    const frameNames = {
-      '001': '001 经典粉',
-      '002': '002 晴空蓝',
-      '003': '003 淡草绿',
-      '015': '015 浅灰白',
-      '016': '016 冷银灰',
-      off: '隐藏框',
+    const fallbackFrameNames = {
+      '001': '001 经典淡粉',
+      '002': '002 晴空淡蓝',
+      '003': '003 淡草浅绿',
+      '015': '015 冷蓝白底',
+      '016': '016 冷调银灰',
+      off: '隐藏',
     };
-    frameBtn.insertAdjacentHTML('beforeend', `<span class="evidence-v">${escapeHtml(frameNames[frameId] || `框 ${frameId}`)} ▾</span>`);
+    const frameText = frameId === 'off'
+      ? '隐藏'
+      : (textFrameLabelCache.get(frameId) || fallbackFrameNames[frameId] || frameId);
+    frameBtn.insertAdjacentHTML('beforeend', `<span class="evidence-k">会话框</span><span class="evidence-v">${escapeHtml(frameText)} ▾</span>`);
     frameBtn.addEventListener('click', () => ctx.openPicker('text_frame'));
     evidenceEl.appendChild(frameBtn);
 
@@ -382,6 +392,7 @@ export function createStagePane(ctx) {
         const chBtn = document.createElement('button');
         chBtn.type = 'button';
         chBtn.className = 'evidence-pill';
+        chBtn.dataset.pill = 'char';
         chBtn.style.setProperty('--idol-color', meta.color);
         chBtn.innerHTML = `<span class="evidence-dot"></span><span class="evidence-v">${escapeHtml(speakerName)}</span>`;
         chBtn.title = `点击展开 ${speakerName} 动作与走位精调`;
@@ -392,24 +403,24 @@ export function createStagePane(ctx) {
       const spBtn = document.createElement('button');
       spBtn.type = 'button';
       spBtn.className = 'evidence-pill plain-pill';
+      spBtn.dataset.pill = 'char';
       spBtn.innerHTML = `<span class="evidence-k">立绘</span><span class="evidence-v">选角 ▾</span>`;
       spBtn.title = '打开 Spine 立绘与服装库';
       spBtn.addEventListener('click', () => ctx.openPicker('spine'));
       evidenceEl.appendChild(spBtn);
     }
 
-    // 5. Overlay / Flashback filter (fg / middleFg) quick picker pill
+    // 5. Overlay / Flashback / Prop foreground layer (fg / middleFg) quick picker pill
     const activeFg = snapshot.fg || snapshot.middleFg;
-    const fgLayerKind = snapshot.fg ? 'fg' : (snapshot.middleFg ? 'mid' : null);
+    const fgLayerKind = snapshot.fg ? '前景' : (snapshot.middleFg ? '中景' : null);
     const fgBtn = document.createElement('button');
     fgBtn.type = 'button';
     fgBtn.className = 'evidence-pill plain-pill';
-    const fgShortNames = { '001921': '暖棕回忆', '001923': '冷灰回想', '001922': '暖棕薄雾', '004731': '扫描线' };
-    const fgLabel = activeFg
-      ? `${fgShortNames[activeFg] || activeFg}(${fgLayerKind})`
-      : '叠加层 ▾';
-    fgBtn.innerHTML = `<span class="evidence-k">滤镜</span><span class="evidence-v">${escapeHtml(fgLabel)}</span>`;
-    fgBtn.title = '打开前景 / 回忆滤镜叠加层库 (fg / middleFg，共 102 张)';
+    fgBtn.dataset.pill = 'fg';
+    if (!activeFg) fgBtn.dataset.unset = 'true';
+    const fgName = activeFg ? (fgLabelCache.get(activeFg) || activeFg) : '叠加层 ▾';
+    fgBtn.innerHTML = `<span class="evidence-k">${fgLayerKind || '前景'}</span><span class="evidence-v">${escapeHtml(fgName)}</span>`;
+    fgBtn.title = '打开前景 / 滤镜 / 取景框叠加层库 (共 102 张)';
     fgBtn.addEventListener('click', () => ctx.openPicker('fg'));
     evidenceEl.appendChild(fgBtn);
 
@@ -418,8 +429,9 @@ export function createStagePane(ctx) {
     const seBtn = document.createElement('button');
     seBtn.type = 'button';
     seBtn.className = 'evidence-pill plain-pill';
-    const seLabel = curSe ? (project.media?.se?.[curSe]?.title || curSe) : '音效 ▾';
-    seBtn.innerHTML = `<span class="evidence-k">SE</span><span class="evidence-v">${escapeHtml(seLabel)}</span>`;
+    seBtn.dataset.pill = 'se';
+    const seLabel = curSe ? (project.media?.se?.[curSe]?.title || curSe) : '选音 ▾';
+    seBtn.innerHTML = `<span class="evidence-k">音效</span><span class="evidence-v">${escapeHtml(seLabel)}</span>`;
     seBtn.title = '打开音效库与上传';
     seBtn.addEventListener('click', () => ctx.openPicker('se'));
     evidenceEl.appendChild(seBtn);
@@ -444,7 +456,15 @@ export function createStagePane(ctx) {
       renderOverlay();
     } else if (msg.type === 'studio:playTrack') {
       ctx.setPlayingFlatIndex(msg.flatIndex);
+    } else if (msg.type === 'studio:popupShown') {
+      popupPreviewActive = true;
+      overlay.hidden = true;
+    } else if (msg.type === 'studio:popupDone') {
+      popupPreviewActive = false;
+      overlay.hidden = optHideUi;
     } else if (msg.type === 'studio:playEnd' || msg.type === 'studio:playStopped') {
+      popupPreviewActive = false;
+      overlay.hidden = optHideUi;
       setPlayingStopped();
     } else if (msg.type === 'studio:error') {
       ctx.toast(`舞台提示：${msg.error}`, 'error');
@@ -469,9 +489,25 @@ export function createStagePane(ctx) {
     stopIfPlaying,
     previewChapterPopup,
     isPlaying: () => playing,
-    cacheLabels: ({ bg = [], bgm = [] }) => {
+    cacheLabels: ({ bg = [], bgm = [], fg = [], textFrame = [], bgMap = null, bgmMap = null, fgMap = null, textFrameMap = null }) => {
+      if (bgMap) for (const [id, label] of Object.entries(bgMap)) bgLabelCache.set(id, label);
+      if (bgmMap) for (const [id, label] of Object.entries(bgmMap)) bgmLabelCache.set(id, label);
+      if (fgMap) for (const [id, label] of Object.entries(fgMap)) fgLabelCache.set(id, label);
+      if (textFrameMap) for (const [id, label] of Object.entries(textFrameMap)) textFrameLabelCache.set(id, label);
       for (const item of bg) bgLabelCache.set(item.id, item.zhLabel);
       for (const item of bgm) bgmLabelCache.set(item.id, item.zhLabel);
+      for (const item of fg) fgLabelCache.set(item.id, item.shortLabel || item.zhLabel);
+      for (const item of textFrame) textFrameLabelCache.set(item.id, item.shortLabel || item.label);
+      const project = ctx.getProject();
+      if (project) renderEvidence(computeStageStateAt(project, ctx.getSelectedFlatIndex()), project);
+    },
+    getLabel: (kind, id) => {
+      if (!id) return null;
+      if (kind === 'bg') return bgLabelCache.get(id) || null;
+      if (kind === 'bgm') return bgmLabelCache.get(id) || null;
+      if (kind === 'fg' || kind === 'middleFg') return fgLabelCache.get(id) || null;
+      if (kind === 'textFrame') return textFrameLabelCache.get(id) || null;
+      return null;
     },
   };
 }

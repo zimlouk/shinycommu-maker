@@ -1,8 +1,8 @@
 // EventTitlePopup.js
 // 1:1 enza chunk 56496 modules 18892 + 20729
 // Derived from AsaHikari/ShinyScenarioViewer (AGPL-3.0-only).
-// Modified 2026-12-26 by ShinyCommu Maker: cover-fit non-square/high-res card art in _addCardIcon()
-// and safely kill all nested GSAP tweens on destroy().
+// Modified 2026-12-26 by ShinyCommu Maker: cover-fit non-square/high-res card art in _addCardIcon(),
+// compact iconless layout when cardIconUrl is omitted, and safe recursive GSAP teardown on destroy().
 //
 // Structure (enza outer→inner):
 //   t = outer container (fixed, fades on "end")                          ← this class
@@ -23,10 +23,27 @@ class EventTitlePopup extends PIXI.Container {
         const { app, cardIconUrl, eventName, eventType } = params;
 
         this._app          = app;
-        this._baseWidth    = 452;
         this._baseHeight   = 116;
         this._isDisposed   = false;
         this._timers       = [];
+
+        const iconRes = cardIconUrl ? PIXI.Loader.shared.resources[cardIconUrl] : null;
+        const hasIcon = Boolean(iconRes && iconRes.texture && iconRes.texture.width > 0 && iconRes.texture.height > 0);
+
+        const typeKey = { idol:'event_type_idol.png', support:'event_type_support.png', produce:'event_type_produce.png', after:'event_type_true_end.png' }[eventType || 'produce'] || 'event_type_produce.png';
+        const typeTex = this._getTexture(typeKey, 'uiParts');
+        const txt = eventName ? new PIXI.Text(eventName, {
+            fontFamily: USED_FONT || 'HummingStd-E-1',
+            fontSize: 22, fill: 0x615365,
+        }) : null;
+
+        if (hasIcon) {
+            this._baseWidth = 452;
+        } else {
+            const typeW = typeTex ? typeTex.width : 180;
+            const textW = txt ? txt.width : 0;
+            this._baseWidth = Math.min(420, Math.max(300, Math.ceil(Math.max(typeW + 56, textW + 56))));
+        }
 
         // ── Outer container (t) — at screen origin, fades on "end" ──
         this.x = 0;
@@ -62,7 +79,7 @@ class EventTitlePopup extends PIXI.Container {
             content.addChild(bg);
         }
 
-        // DOT_BLACK separator (enza: TilingSprite.fromFrame("dot_black.png", 432, 2) at y:64 x:10)
+        // DOT_BLACK separator (enza: TilingSprite.fromFrame("dot_black.png", W - 20, 2) at y:64 x:10)
         const dotTex = this._getTexture('dot_black.png', 'uiCommonParts');
         if (dotTex) {
             const ts = new PIXI.TilingSprite(dotTex, this._baseWidth - 20, 2);
@@ -70,27 +87,26 @@ class EventTitlePopup extends PIXI.Container {
             content.addChild(ts);
         }
 
-        // idolIcon (9, 8)
-        if (cardIconUrl) this._addCardIcon(content, cardIconUrl);
+        // idolIcon (9, 8) when present
+        if (hasIcon) this._addCardIcon(content, cardIconUrl);
 
-        // eventType (274, 39) center-anchored
-        const typeKey = { idol:'event_type_idol.png', support:'event_type_support.png', produce:'event_type_produce.png', after:'event_type_true_end.png' }[eventType || 'produce'] || 'event_type_produce.png';
-        const typeTex = this._getTexture(typeKey, 'uiParts');
+        // eventType (274, 39 with icon; centered in compact iconless mode)
         if (typeTex) {
             const ti = new PIXI.Sprite(typeTex);
             ti.anchor.set(0.5, 0.5);
-            ti.position.set(274, 39);
+            ti.position.set(hasIcon ? 274 : Math.round(this._baseWidth / 2), 39);
             content.addChild(ti);
         }
 
-        // eventName (115, 89)
-        if (eventName) {
-            const txt = new PIXI.Text(eventName, {
-                fontFamily: USED_FONT || 'HummingStd-E-1',
-                fontSize: 22, fill: 0x615365,
-            });
-            txt.anchor.set(0, 0.5);
-            txt.position.set(115, 89);
+        // eventName (115, 89 left-aligned with icon; centered in compact iconless mode)
+        if (txt) {
+            if (hasIcon) {
+                txt.anchor.set(0, 0.5);
+                txt.position.set(115, 89);
+            } else {
+                txt.anchor.set(0.5, 0.5);
+                txt.position.set(Math.round(this._baseWidth / 2), 89);
+            }
             content.addChild(txt);
         }
 
@@ -178,7 +194,7 @@ class EventTitlePopup extends PIXI.Container {
             s.position.set(0, -45);
             this._sweepLayer.addChild(s);
             if (typeof gsap !== 'undefined') {
-                gsap.to(s, { pixi: { x: 550 }, duration: 0.36, delay: delay / 1000, ease: 'power2.inOut',
+                gsap.to(s, { pixi: { x: self._baseWidth + 100 }, duration: 0.36, delay: delay / 1000, ease: 'power2.inOut',
                     onComplete: function () {
                         if (!s.destroyed) s.destroy();
                         if (!self._isDisposed && onDone) onDone();

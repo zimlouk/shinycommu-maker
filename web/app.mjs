@@ -257,6 +257,7 @@ const ctx = {
   saveCurrentProject,
 
   selectAct: actId => {
+    scriptPane.flushPendingTiming();
     const act = state.project?.acts.find(a => a.id === actId);
     if (!act) return;
     state.activeActId = act.id;
@@ -266,6 +267,7 @@ const ctx = {
   },
 
   selectRowByUid: (uid, { scroll = false } = {}) => {
+    scriptPane.flushPendingTiming();
     const loc = state.project ? findRowByUid(state.project, uid) : null;
     if (!loc) return;
     const sameAct = loc.act.id === state.activeActId;
@@ -469,6 +471,8 @@ const ctx = {
 
   openPicker: type => drawers.openPicker(type),
   cacheAssetLabels: labels => stagePane.cacheLabels(labels),
+  resolveAssetLabel: (kind, id) => stagePane.getLabel(kind, id),
+  flushPendingTiming: () => scriptPane.flushPendingTiming(),
 };
 
 const stagePane = createStagePane(ctx);
@@ -726,11 +730,17 @@ async function init() {
   api.getBasicAssets().then(r => {
     if (r?.speakerIcons) {
       setAvailableSpeakerIcons(r.speakerIcons);
-      if (state.project) renderAll({ keepDom: false });
     }
+    if (r?.labels) {
+      stagePane.cacheLabels({
+        bgMap: r.labels.bg,
+        bgmMap: r.labels.bgm,
+        fgMap: r.labels.fg,
+        textFrameMap: r.labels.textFrame,
+      });
+    }
+    if (state.project) renderAll({ keepDom: false });
   }).catch(() => {});
-  api.searchAssets({ type: 'bg', limit: 120 }).then(r => stagePane.cacheLabels({ bg: r.items })).catch(() => {});
-  api.searchAssets({ type: 'bgm', limit: 120 }).then(r => stagePane.cacheLabels({ bgm: r.items })).catch(() => {});
 
   subscribeEvents(async ev => {
     if (!ev || !ev.projectId) return;

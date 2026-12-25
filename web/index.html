@@ -78,15 +78,15 @@
         <div class="stage-bar">
           <div class="stage-bar-controls" aria-label="播放与舞台显示">
             <button id="btn-play-row" class="enza-btn-pink compact" type="button" title="从当前行实机播放 / 停止 (Space)">▶ 播放</button>
-            <button id="btn-hud-auto" class="enza-btn compact" type="button" aria-pressed="true" title="实机播放时开启 Viewer AUTO 自动推进">Auto ON</button>
-            <button id="btn-hud-cover" class="enza-btn compact" type="button" aria-pressed="true" title="显示 biuuu 风格底部中文翻译层">双语</button>
-            <button id="btn-hud-hideui" class="enza-btn compact" type="button" aria-pressed="false" title="隐藏对话框检查立绘与背景">隐UI</button>
+            <button id="btn-hud-auto" class="enza-btn compact" type="button" aria-pressed="true" title="播放时自动推进下一句">自动</button>
+            <button id="btn-hud-cover" class="enza-btn compact" type="button" aria-pressed="true" title="显示底部中文翻译字幕层">双语</button>
+            <button id="btn-hud-hideui" class="enza-btn compact" type="button" aria-pressed="false" title="隐藏会话框与界面，检查立绘与背景">隐UI</button>
             <button id="btn-hud-green" class="enza-btn compact" type="button" aria-pressed="false" title="切换绿幕底色排查立绘边缘">绿幕</button>
           </div>
           <div id="stage-evidence" class="stage-evidence" aria-label="当前帧场景与快捷素材"></div>
           <div id="stage-dock-reopen" class="stage-dock-reopen" hidden>
             <button id="btn-hud-tune" class="enza-btn compact" type="button" title="展开右侧演出精调面板 (T)">演出精调</button>
-            <button id="btn-hud-log" class="enza-btn compact" type="button" title="展开右侧剧本ログ (L)">剧本ログ</button>
+            <button id="btn-hud-log" class="enza-btn compact" type="button" title="展开右侧全剧台词总览 (L)">全剧台词</button>
           </div>
         </div>
 
@@ -99,7 +99,7 @@
         <header class="side-dock-head">
           <div class="side-dock-tabs" role="tablist">
             <button id="tab-side-tune" class="enza-tab-btn" role="tab" aria-selected="true" type="button">演出精调</button>
-            <button id="tab-side-log" class="enza-tab-btn" role="tab" aria-selected="false" type="button">剧本ログ</button>
+            <button id="tab-side-log" class="enza-tab-btn" role="tab" aria-selected="false" type="button">全剧台词</button>
           </div>
           <button id="btn-side-close" class="enza-btn compact" type="button" title="收起右侧面板还原大舞台">收起 ✕</button>
         </header>
@@ -137,7 +137,7 @@
             <button id="btn-row-delete" class="enza-btn compact danger-ink" type="button" title="删除当前行">删除</button>
             <span class="header-divider" aria-hidden="true"></span>
             <button id="btn-normalize-periods" class="enza-btn compact" type="button" title="一键移除全剧日文句末句号">去句号</button>
-            <button id="btn-sync-timing" class="enza-btn compact" type="button" title="按 slotMs 同步整轨 autoWaitTime">同步计时</button>
+            <button id="btn-sync-timing" class="enza-btn compact" type="button" title="按节拍槽位自动同步整轨时长">同步计时</button>
           </div>
         </div>
       </div>
@@ -159,7 +159,7 @@
         <h2 id="drawer-title">素材库</h2>
         <p id="drawer-subtitle" class="drawer-subtitle"></p>
       </div>
-      <button id="btn-drawer-close" class="enza-btn compact" type="button" aria-label="关闭面板">閉じる ✕</button>
+      <button id="btn-drawer-close" class="enza-btn compact" type="button" aria-label="关闭面板">关闭 ✕</button>
     </header>
     <div id="drawer-body" class="drawer-body"></div>
   </aside>
@@ -171,7 +171,7 @@
         <span class="enza-capsule-tag">工程管理</span>
         <h2 id="dialog-title">导入或新建工程</h2>
       </div>
-      <button id="btn-dialog-close" class="enza-btn compact" type="button" aria-label="关闭">閉じる ✕</button>
+      <button id="btn-dialog-close" class="enza-btn compact" type="button" aria-label="关闭">关闭 ✕</button>
     </header>
     <div id="dialog-body" class="dialog-body"></div>
   </dialog>

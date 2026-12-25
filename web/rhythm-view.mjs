@@ -98,10 +98,12 @@ export function createRhythmView(ctx) {
       if (row.bg || row.se || row.charLabel) {
         const parts = [];
         if (row.bg) parts.push(`景:${row.bg}`);
-        if (row.se) parts.push(`SE:${project.media?.se?.[row.se]?.title || row.se}`);
+        if (row.se) parts.push(`音效:${project.media?.se?.[row.se]?.title || row.se}`);
         if (row.charLabel) {
+          const castHit = (project.cast || []).find(c => c.charLabel === row.charLabel);
+          const disp = castHit?.speaker || row.charLabel;
           const isExit = row.charEffect?.type === 'to' && row.charEffect.alpha === 0;
-          parts.push(`${row.charLabel}${isExit ? '退' : ''}`);
+          parts.push(`${disp}${isExit ? '退' : ''}`);
         }
         cueMarkers.push({ uid: entry.uid, flatIndex: entry.flatIndex, timeMs: cursorMs, label: parts.join(' ') });
       }
@@ -282,18 +284,25 @@ export function createRhythmView(ctx) {
     rowLane.className = 'rhythm-lane lane-dlg';
     let playingBlock = null;
     let selectedBlock = null;
-    for (const blk of tl.rowBlocks) {
+    for (let bi = 0; bi < tl.rowBlocks.length; bi += 1) {
+      const blk = tl.rowBlocks[bi];
+      const nextBlk = tl.rowBlocks[bi + 1];
       const row = blk.entry.row;
       const meta = resolveSpeakerMeta(row.speaker, project.cast || []);
+      const leftPx = (blk.startMs / 1000) * pxPerSec;
+      const rawW = (blk.durMs / 1000) * pxPerSec - 2;
+      const maxNonOverlapW = nextBlk ? Math.max(6, ((nextBlk.startMs - blk.startMs) / 1000) * pxPerSec - 2) : Infinity;
+      const finalW = Math.max(6, Math.min(Math.max(26, rawW), maxNonOverlapW));
       const el = document.createElement('button');
       el.type = 'button';
       el.className = 'rhythm-block';
       el.dataset.uid = blk.entry.uid;
       el.dataset.flatIndex = String(blk.entry.flatIndex);
       el.dataset.lane = 'dlg';
+      if (finalW < 22) el.dataset.micro = 'true';
       el.style.setProperty('--idol-color', meta.color);
-      el.style.left = `${(blk.startMs / 1000) * pxPerSec}px`;
-      el.style.width = `${Math.max(26, (blk.durMs / 1000) * pxPerSec - 2)}px`;
+      el.style.left = `${leftPx}px`;
+      el.style.width = `${finalW}px`;
       if (blk.entry.uid === selectedUid) {
         el.dataset.selected = 'true';
         selectedBlock = el;

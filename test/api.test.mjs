@@ -146,6 +146,11 @@ test('HTTP API: CRUD, revision conflict, SSE notifications, search, and studioPr
       assert.ok(zhRes.total > 0, 'card_icon Simplified Chinese search + ?q= alias must match');
       const romajiRes = await (await fetch(`${baseUrl}/api/assets/search?type=card_icon&query=meguru&limit=5`)).json();
       assert.ok(romajiRes.total > 0, 'card_icon romaji search "meguru" must match');
+      const fgCam = await (await fetch(`${baseUrl}/api/assets/search?type=fg&query=${encodeURIComponent('摄像机')}&limit=5`)).json();
+      assert.ok(fgCam.items.some(i => i.id === '001741'), 'fg visual catalog must label 001741 as camcorder');
+      assert.ok(Array.isArray(fgCam.categoryMeta) && fgCam.categoryMeta.length >= 5, 'fg must expose visual categoryMeta');
+      const tfRes = await (await fetch(`${baseUrl}/api/assets/search?type=text_frame&limit=50`)).json();
+      assert.equal(tfRes.items.find(i => i.id === '0012')?.group, 'silhouette', 'text_frame 0012 must be categorized as silhouette');
     }
 
     // 7d. Preview & JSON export (with chapterPopup attached)

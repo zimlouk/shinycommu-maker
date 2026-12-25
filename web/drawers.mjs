@@ -1,4 +1,5 @@
 import { batchVoiceMatches } from '/core/schema.mjs';
+import { computeStageStateAt } from '/core/scenario-model.mjs';
 import { api, audition, bgThumbUrl, fgThumbUrl, formatMs, mediaAudioUrl } from '/web/api.mjs';
 
 export function createDrawers(ctx) {
@@ -626,19 +627,27 @@ export function createDrawers(ctx) {
 
   // ── 3b. All 38 Authentic enza Dialogue Frames Gallery ──────
   async function openTextFramePicker() {
-    openDrawer('对话框样式', '原版 enza 对话框色库', '涵盖本地全部经典框与角色/特殊配色框，点击即时生效并自动打包发布');
+    openDrawer('会话框样式', '原版 enza 会话框色库', '涵盖本地全部经典框、左置剪影框与活动主题装饰框，点击即时生效并自动打包发布');
     const info = document.createElement('div');
     info.style.cssText = 'font-size:11.5px;color:var(--enza-ink-muted);font-weight:700';
-    info.textContent = '正在读取对话框贴图库…';
+    info.textContent = '正在读取会话框贴图库…';
     const content = document.createElement('div');
     content.style.cssText = 'display:flex;flex-direction:column;gap:14px';
-    drawerBody.append(info, content);
+    const controls = document.createElement('div');
+    controls.className = 'picker-controls';
+    controls.innerHTML = `<input type="search" placeholder="搜索会话框编号、颜色或主题，如：淡粉、剪影、羽翼、圣诞、涂鸦…">`;
+    drawerBody.append(controls, info, content);
+    const searchInput = controls.querySelector('input');
+    let query = '';
 
     const load = async () => {
       try {
-        const res = await api.searchAssets({ type: 'text_frame', limit: 100 });
+        const res = await api.searchAssets({ type: 'text_frame', query, limit: 100 });
+        ctx.cacheAssetLabels({ textFrame: res.items });
         const cur = ctx.getSelectedRow()?.textFrame || '001';
-        info.textContent = `共 ${res.total} 种实景对话框样式 + 隐藏框（当前：${cur}）`;
+        info.textContent = query
+          ? `共匹配 ${res.total} / ${res.totalAll || res.total} 种会话框（当前：${cur}）`
+          : `共 ${res.total} 种实景会话框样式 + 隐藏框（当前：${cur}）`;
         content.innerHTML = '';
 
         const makeSection = (tag, items, includeOff = false) => {
@@ -658,11 +667,11 @@ export function createDrawers(ctx) {
             offCard.className = 'frame-gallery-card';
             if (cur === 'off') offCard.dataset.active = 'true';
             offCard.innerHTML = `
-              <div class="frame-gallery-preview" style="color:#d6d0e4;font-weight:700;font-size:13px">OFF · 隐藏对话框</div>
-              <span class="frame-gallery-label">off — 隐藏台词框（纯画面 / 过渡）</span>
+              <div class="frame-gallery-preview" style="color:#d6d0e4;font-weight:700;font-size:13px">OFF · 隐藏会话框</div>
+              <span class="frame-gallery-label">off — 隐藏会话框（纯画面 / 过渡）</span>
             `;
             offCard.addEventListener('click', () => {
-              ctx.patchSelectedRow({ textFrame: 'off' }, '隐藏对话框');
+              ctx.patchSelectedRow({ textFrame: 'off' }, '隐藏会话框');
               closeDrawer();
             });
             grid.appendChild(offCard);
@@ -673,12 +682,14 @@ export function createDrawers(ctx) {
             card.type = 'button';
             card.className = 'frame-gallery-card';
             if (cur === item.id) card.dataset.active = 'true';
+            if (item.desc) card.title = item.desc;
             card.innerHTML = `
               <div class="frame-gallery-preview"><img src="${item.thumbUrl}" alt="${escapeHtml(item.label)}" loading="lazy"></div>
               <span class="frame-gallery-label">${escapeHtml(item.label)}</span>
+              ${item.desc ? `<span class="bg-card-sub" style="padding:0 2px">${escapeHtml(item.desc)}</span>` : ''}
             `;
             card.addEventListener('click', () => {
-              ctx.patchSelectedRow({ textFrame: item.id }, `切换对话框 ${item.id}`);
+              ctx.patchSelectedRow({ textFrame: item.id }, `切换会话框 ${item.id}`);
               closeDrawer();
             });
             grid.appendChild(card);
@@ -689,20 +700,29 @@ export function createDrawers(ctx) {
         const basics = res.items.filter(i => i.group === 'basic');
         const silhouettes = res.items.filter(i => i.group === 'silhouette');
         const themes = res.items.filter(i => i.group === 'theme');
-        makeSection(`纯色常规框 (${basics.length})`, basics, true);
-        if (silhouettes.length) makeSection(`NPC / 制作人剪影框 (${silhouettes.length})`, silhouettes, false);
+        if (basics.length || !query) makeSection(`纯色常规框 (${basics.length})`, basics, !query);
+        if (silhouettes.length) makeSection(`制作人 / 路人左置剪影框 (${silhouettes.length})`, silhouettes, false);
         if (themes.length) makeSection(`活动 / 节日主题装饰框 (${themes.length})`, themes, false);
+        if (!res.items.length) {
+          content.innerHTML = '<div class="empty-hint">未找到匹配的会话框，换个关键词试试。</div>';
+        }
       } catch (err) {
         info.textContent = '';
         renderDrawerError(content, err, load);
       }
     };
+    let tfTimer = null;
+    searchInput.addEventListener('input', () => {
+      query = searchInput.value.trim();
+      clearTimeout(tfTimer);
+      tfTimer = setTimeout(load, 150);
+    });
     await load();
   }
 
-  // ── 3c. Visual Overlay / Flashback Filter Gallery (fg / middleFg, 102 PNGs) ──
+  // ── 3c. Visual Overlay / Flashback / Prop Gallery (fg / middleFg, 102 PNGs) ──
   async function openFgPicker() {
-    openDrawer('叠加层 / 滤镜', '前景与回忆滤镜层 (fg / middleFg)', '官方回忆采用「普通背景 + 半透明滤镜 PNG」，预览已自动叠在实景图上');
+    openDrawer('前景 / 叠加层', '前景、滤镜与取景框叠加层', '支持回忆滤镜、摄像机取景框、电影黑边、车窗/桌面物件与光效粒子，预览自动叠在当前实景上');
     const PAGE_SIZE = 36;
     const row = ctx.getSelectedRow() || {};
     let targetLayer = row.middleFg && !row.fg ? 'middleFg' : 'fg';
@@ -720,18 +740,18 @@ export function createDrawers(ctx) {
     modeCard.innerHTML = `
       <div class="dialog-row" style="justify-content:space-between">
         <div class="picker-chips" data-layer-chips>
-          <button type="button" class="picker-chip" data-layer="fg" aria-pressed="${String(targetLayer === 'fg')}">前景 fg（盖住背景与角色）</button>
-          <button type="button" class="picker-chip" data-layer="middleFg" aria-pressed="${String(targetLayer === 'middleFg')}">中景 middleFg（仅背景，人物不变色）</button>
+          <button type="button" class="picker-chip" data-layer="fg" aria-pressed="${String(targetLayer === 'fg')}">前景层（盖住背景与人物）</button>
+          <button type="button" class="picker-chip" data-layer="middleFg" aria-pressed="${String(targetLayer === 'middleFg')}">中景层（仅叠加背景，人物不变色）</button>
         </div>
       </div>
       <div class="dialog-row" style="justify-content:space-between">
         <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;cursor:pointer">
           <input type="checkbox" data-fade checked style="accent-color:#eb3885">
-          <span>启用淡入过渡 (fade · 1000ms)</span>
+          <span>启用 1 秒淡入过渡</span>
         </label>
         <div style="display:flex;gap:5px">
-          <button type="button" class="enza-btn compact" data-off="fg">关闭前景 fg</button>
-          <button type="button" class="enza-btn compact" data-off="middleFg">关闭中景 middleFg</button>
+          <button type="button" class="enza-btn compact" data-off="fg">关闭前景层</button>
+          <button type="button" class="enza-btn compact" data-off="middleFg">关闭中景层</button>
         </div>
       </div>
     `;
@@ -752,28 +772,29 @@ export function createDrawers(ctx) {
 
     const controls = document.createElement('div');
     controls.className = 'picker-controls';
-    controls.innerHTML = `<input type="search" placeholder="搜索叠加层编号或用途，例如：回忆、扫描线、001921…">`;
+    controls.innerHTML = `<input type="search" placeholder="搜索编号、道具或效果，例如：回忆、摄像机、电影黑边、车窗、樱花…">`;
 
     const catBar = document.createElement('div');
     catBar.className = 'picker-chips';
-    for (const c of [
-      { id: 'all', label: '全部叠加层 (102)' },
-      { id: 'flashback', label: '官方回忆滤镜 (4)' },
-      { id: 'atmosphere', label: '常用氛围前景 (3)' },
-    ]) {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'picker-chip';
-      b.setAttribute('aria-pressed', String(category === c.id));
-      b.textContent = c.label;
-      b.addEventListener('click', () => {
-        category = c.id;
-        catBar.querySelectorAll('.picker-chip').forEach(x => x.setAttribute('aria-pressed', 'false'));
-        b.setAttribute('aria-pressed', 'true');
-        loadPage(true);
-      });
-      catBar.appendChild(b);
-    }
+    let catsPopulated = false;
+    const renderCatChips = (catMeta, totalAll) => {
+      catBar.innerHTML = '';
+      const list = [{ id: 'all', label: `全部叠加层 (${totalAll})` }, ...(catMeta || []).map(c => ({ id: c.id, label: `${c.label} (${c.count})` }))];
+      for (const c of list) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'picker-chip';
+        b.setAttribute('aria-pressed', String(category === c.id));
+        b.textContent = c.label;
+        b.addEventListener('click', () => {
+          category = c.id;
+          catBar.querySelectorAll('.picker-chip').forEach(x => x.setAttribute('aria-pressed', 'false'));
+          b.setAttribute('aria-pressed', 'true');
+          loadPage(true);
+        });
+        catBar.appendChild(b);
+      }
+    };
 
     const info = document.createElement('div');
     info.className = 'picker-meta-bar';
@@ -785,7 +806,9 @@ export function createDrawers(ctx) {
     drawerBody.append(modeCard, controls, catBar, info, grid, sentinel);
 
     const searchInput = controls.querySelector('input');
-    const previewBackdrop = bgThumbUrl(ctx.getSelectedRow()?.bg && ctx.getSelectedRow().bg !== 'off' ? ctx.getSelectedRow().bg : '00001');
+    const curProj = ctx.getProject();
+    const curSnapBg = curProj ? computeStageStateAt(curProj, ctx.getSelectedFlatIndex())?.bg : null;
+    const previewBackdrop = bgThumbUrl(curSnapBg && curSnapBg !== 'off' ? curSnapBg : '00001');
 
     const updateSentinel = () => {
       sentinel.innerHTML = '';
@@ -815,6 +838,11 @@ export function createDrawers(ctx) {
       try {
         const res = await api.searchAssets({ type: 'fg', query, category, limit: PAGE_SIZE, offset });
         if (mySeq !== reqSeq) return;
+        ctx.cacheAssetLabels({ fg: res.items });
+        if (!catsPopulated && Array.isArray(res.categoryMeta)) {
+          catsPopulated = true;
+          renderCatChips(res.categoryMeta, res.totalAll || res.total);
+        }
         total = res.total;
         offset += res.items.length;
         const activeId = ctx.getSelectedRow()?.[targetLayer];

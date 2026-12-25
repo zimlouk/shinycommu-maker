@@ -16,3 +16,4 @@ The files in this `viewer/` directory are derived from **ShinyScenarioViewer** (
 - **2026-12-26** — `viewer/scripts/EventTitlePopup.js`:
   - Updated `_addCardIcon()` to cleanly aspect-fill (`cover`) center-crop non-100x100 card arts and custom uploaded images into the 96x96 rounded slot while preserving 1:1 native pixel sizing for original 96–100px icons.
   - Hardened `destroy()` and `_playSweeps()` to recursively kill nested GSAP tweens (sweep effects and infinite sparkle pulses) before destroying PIXI children, preventing mid-animation teardown crashes and tween leaks.
+  - Added compact centered layout (300–420px adaptive width) when no card icon is supplied, avoiding an empty left icon gutter.

@@ -114,14 +114,23 @@ const TOD_LABELS = {
   unknown: '不限时段',
 };
 
-const FG_PRESET_LABELS = {
-  '001921': { group: 'flashback', label: '001921 暖棕泛黄回忆暗角（Sepia）', desc: '经典温馨回忆 / 怀旧过去' },
-  '001923': { group: 'flashback', label: '001923 冷灰褪色回想暗角', desc: '沉静 / 严肃回想（官方回想常用）' },
-  '001922': { group: 'flashback', label: '001922 均匀暖棕泛黄薄雾', desc: '无四周暗角的柔和泛黄回忆' },
-  '004731': { group: 'flashback', label: '004731 复古扫描线暗角', desc: '录像 / 电视 / 记忆回放质感' },
-  '001741': { group: 'atmosphere', label: '001741 环境光效前景', desc: '官方常用前景氛围层' },
-  '002341': { group: 'atmosphere', label: '002341 舞台/光晕前景', desc: '官方常用前景氛围层' },
-  '004961': { group: 'atmosphere', label: '004961 柔光氛围前景', desc: '官方常用前景氛围层' },
+const FG_GROUP_LABELS = {
+  flashback: '回忆 / 暗角滤镜',
+  light_fx: '光效 / 光晕',
+  weather_fx: '天气 / 粒子',
+  color_mood: '色调 / 暗场',
+  frame_ui: '取景框 / 屏幕',
+  prop_scene: '场景前景物件',
+  other: '其他叠加层',
+};
+
+const FG_GROUP_ORDER = Object.keys(FG_GROUP_LABELS);
+
+const FG_FALLBACK_LABELS = {
+  '001921': { group: 'flashback', label: '暖棕泛黄回忆暗角（Sepia）', desc: '经典温馨回忆 / 怀旧过去', tags: ['回忆', '泛黄', '暖棕'] },
+  '001923': { group: 'flashback', label: '冷灰褪色回想暗角', desc: '沉静 / 严肃回想（官方回想常用）', tags: ['回忆', '冷灰', '暗角'] },
+  '001922': { group: 'flashback', label: '均匀暖棕泛黄薄雾', desc: '无四周暗角的柔和泛黄回忆', tags: ['回忆', '泛黄', '薄雾'] },
+  '004731': { group: 'flashback', label: '全屏显示器扫描线与暗角', desc: '录像 / 电视 / 记忆回放质感', tags: ['扫描线', '暗角', '复古'] },
 };
 
 async function safeEntries(dir) {
@@ -170,6 +179,14 @@ export class AssetCatalog {
 
   get neonSeLabelsPath() {
     return this.studioRoot ? path.join(this.studioRoot, 'core', 'data', 'se_neon_labels.json') : null;
+  }
+
+  get fgLabelsPath() {
+    return this.studioRoot ? path.join(this.studioRoot, 'core', 'data', 'fg_labels.json') : null;
+  }
+
+  get textFrameLabelsPath() {
+    return this.studioRoot ? path.join(this.studioRoot, 'core', 'data', 'text_frame_labels.json') : null;
   }
 
   get customSeLabelsPath() {
@@ -286,7 +303,7 @@ export class AssetCatalog {
     const [
       bgIds, bgmIds, seIds, fgIds, stillIds, textFrameIds, charIcons, subIcons,
       pIconFiles, sIconFiles, pCardFiles, sCardFiles, unitLogoFiles,
-      charMap, semantics, seZh, neonSe, customSe, idolOutfits, animCombos,
+      charMap, semantics, seZh, neonSe, customSe, fgLabelsDoc, tfLabelsDoc, idolOutfits, animCombos,
     ] = await Promise.all([
       this._scanFiles('images/event/bg', /\.jpg$/i),
       this._scanFiles('sounds/bgm', /\.m4a$/i),
@@ -306,6 +323,8 @@ export class AssetCatalog {
       this._findFirstJsonInMounts('sounds/se/index.zh-CN.json'),
       this.neonSeLabelsPath ? safeReadJson(this.neonSeLabelsPath) : null,
       this.customSeLabelsPath ? safeReadJson(this.customSeLabelsPath) : null,
+      this.fgLabelsPath ? safeReadJson(this.fgLabelsPath) : null,
+      this.textFrameLabelsPath ? safeReadJson(this.textFrameLabelsPath) : null,
       this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/idol_outfits.json')) : null,
       this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/char_anim_combos.json')) : null,
     ]);
@@ -414,20 +433,48 @@ export class AssetCatalog {
       };
     });
 
-    // Enrich FG / MiddleFG overlay list (flashback filters + atmosphere overlays)
+    // Enrich FG / MiddleFG overlay list using visually verified core/data/fg_labels.json
+    const fgDict = fgLabelsDoc?.items || fgLabelsDoc || {};
     const fgItems = fgIds.map(id => {
-      const preset = FG_PRESET_LABELS[id];
+      const meta = fgDict[id] || FG_FALLBACK_LABELS[id] || null;
+      const group = meta?.group && FG_GROUP_LABELS[meta.group] ? meta.group : 'other';
+      const baseLabel = meta?.label || `前景叠加层 ${id}`;
       return {
         id,
-        group: preset?.group || 'other',
-        zhLabel: preset?.label || `前景 / 滤镜层 ${id}`,
-        desc: preset?.desc || '半透明前景/中景叠加贴图',
+        group,
+        groupLabel: FG_GROUP_LABELS[group] || group,
+        zhLabel: baseLabel.startsWith(id) ? baseLabel : `${id} ${baseLabel}`,
+        shortLabel: baseLabel.startsWith(id) ? baseLabel : `${id} ${baseLabel}`,
+        desc: meta?.desc || '半透明前景 / 中景叠加贴图',
+        tags: Array.isArray(meta?.tags) ? meta.tags : [],
         thumbUrl: `/viewer/assets/images/event/fg/${encodeURIComponent(id)}.png`,
       };
     });
-    const fgGroupOrder = { flashback: 0, atmosphere: 1, other: 2 };
     fgItems.sort((a, b) =>
-      (fgGroupOrder[a.group] ?? 9) - (fgGroupOrder[b.group] ?? 9) ||
+      (FG_GROUP_ORDER.indexOf(a.group) < 0 ? 99 : FG_GROUP_ORDER.indexOf(a.group)) -
+      (FG_GROUP_ORDER.indexOf(b.group) < 0 ? 99 : FG_GROUP_ORDER.indexOf(b.group)) ||
+      a.id.localeCompare(b.id, 'en', { numeric: true }),
+    );
+
+    // Enrich TextFrame dialogue box list using visually verified core/data/text_frame_labels.json
+    const tfDict = tfLabelsDoc?.items || tfLabelsDoc || {};
+    const tfGroupOrder = { basic: 0, silhouette: 1, theme: 2 };
+    const textFrameItems = textFrameIds.map(id => {
+      const meta = tfDict[id] || null;
+      const group = meta?.group || (id.length <= 3 ? 'silhouette' : 'theme');
+      const shortName = meta?.short || meta?.label || (id.length <= 3 ? `经典框` : `主题框`);
+      const fullName = meta?.label || (id.length <= 3 ? `经典会话框` : `活动主题装饰框`);
+      return {
+        id,
+        group,
+        shortLabel: `${id} ${shortName}`,
+        label: fullName.startsWith(id) ? fullName : `${id} ${fullName}`,
+        desc: meta?.desc || '',
+        thumbUrl: `/viewer/assets/images/event/text_frame/${encodeURIComponent(id)}.png`,
+      };
+    });
+    textFrameItems.sort((a, b) =>
+      (tfGroupOrder[a.group] ?? 9) - (tfGroupOrder[b.group] ?? 9) ||
       a.id.localeCompare(b.id, 'en', { numeric: true }),
     );
 
@@ -560,14 +607,19 @@ export class AssetCatalog {
       .filter(k => cardIconCounts.has(k))
       .map(k => ({ id: k, label: CARD_ICON_GROUP_LABELS[k], count: cardIconCounts.get(k) }));
 
+    const fgCatCounts = countBy(fgItems, x => x.group);
+    const fgCategoryMeta = FG_GROUP_ORDER
+      .filter(k => fgCatCounts.has(k))
+      .map(k => ({ id: k, label: FG_GROUP_LABELS[k], count: fgCatCounts.get(k) }));
+
     return {
       bgIds, bgSet, bgItems,
       bgmIds, bgmSet, bgmItems,
       seIds, seSet, seItems,
-      fgIds, fgSet, fgItems,
+      fgIds, fgSet, fgItems, fgCategoryMeta,
       cardIconItems, cardIconCategoryMeta,
       stillIds, stillSet,
-      textFrameIds, textFrameSet,
+      textFrameIds, textFrameSet, textFrameItems,
       speakerIcons: { characters: charIcons, sub_characters: subIcons },
       charMap, spineItems, idolList,
       combosByCharKey, combosByCharId,
@@ -591,6 +643,12 @@ export class AssetCatalog {
       still: idx.stillIds,
       textFrames: idx.textFrameIds,
       speakerIcons: idx.speakerIcons,
+      labels: {
+        bg: Object.fromEntries(idx.bgItems.map(x => [x.id, x.zhLabel])),
+        bgm: Object.fromEntries(idx.bgmItems.map(x => [x.id, x.zhLabel])),
+        fg: Object.fromEntries(idx.fgItems.map(x => [x.id, x.shortLabel || x.zhLabel])),
+        textFrame: Object.fromEntries(idx.textFrameItems.map(x => [x.id, x.shortLabel || x.label])),
+      },
       characters: idx.spineItems.map(({ type, category, id, key, idolName, label, group }) => ({
         type, category, id, key, idolName, label, group,
       })),
@@ -773,57 +831,27 @@ export class AssetCatalog {
     }
 
     if (type === 'text_frame') {
-      const FRAME_LABELS = {
-        '001': { group: 'basic', label: '001 经典粉（偶像常规）' },
-        '002': { group: 'basic', label: '002 晴空蓝（制作人 / 常规蓝）' },
-        '003': { group: 'basic', label: '003 淡草绿（柔和绿框）' },
-        '015': { group: 'basic', label: '015 浅灰白（纯色 / 旁白）' },
-        '016': { group: 'basic', label: '016 冷银灰（纯色 / 回忆）' },
-        '004': { group: 'silhouette', label: '004 银蓝剪影（举手示意）' },
-        '005': { group: 'silhouette', label: '005 银蓝剪影（思考姿态）' },
-        '006': { group: 'silhouette', label: '006 银蓝剪影（微躬姿态）' },
-        '007': { group: 'silhouette', label: '007 银蓝剪影（直立姿态）' },
-        '008': { group: 'silhouette', label: '008 银蓝剪影（侧首姿态）' },
-        '009': { group: 'silhouette', label: '009 银蓝剪影（人物剪影）' },
-        '010': { group: 'silhouette', label: '010 银蓝剪影（人物剪影）' },
-        '013': { group: 'silhouette', label: '013 银蓝剪影（人物剪影）' },
-        '014': { group: 'silhouette', label: '014 银蓝剪影（人物剪影）' },
-      };
-      const GROUP_ORDER = { basic: 0, silhouette: 1, theme: 2 };
-      const items = idx.textFrameIds
-        .filter(id => matchScore(tokens, [id, FRAME_LABELS[id]?.label || '']) > 0)
-        .map(id => {
-          const meta = FRAME_LABELS[id] || {
-            group: id.length <= 3 ? 'silhouette' : 'theme',
-            label: id.length <= 3 ? `经典框 ${id}` : `活动主题装饰框 ${id}`,
-          };
-          return {
-            id,
-            group: meta.group,
-            label: meta.label,
-            thumbUrl: `/viewer/assets/images/event/text_frame/${encodeURIComponent(id)}.png`,
-          };
-        });
-      items.sort((a, b) =>
-        (GROUP_ORDER[a.group] ?? 9) - (GROUP_ORDER[b.group] ?? 9) ||
-        a.id.localeCompare(b.id, 'en', { numeric: true }),
+      const filtered = idx.textFrameItems.filter(item =>
+        matchScore(tokens, [item.id, item.label, item.shortLabel, item.desc, item.group]) > 0,
       );
       return {
         type: 'text_frame',
-        total: items.length,
-        items: items.slice(start, start + max),
+        total: filtered.length,
+        totalAll: idx.textFrameItems.length,
+        items: filtered.slice(start, start + max),
       };
     }
 
     if (type === 'fg' || type === 'middleFg') {
       const filtered = idx.fgItems.filter(item => {
         if (category && category !== 'all' && item.group !== category) return false;
-        return matchScore(tokens, [item.id, item.zhLabel, item.desc, item.group]) > 0;
+        return matchScore(tokens, [item.id, item.zhLabel, item.desc, item.group, item.groupLabel, ...(item.tags || [])]) > 0;
       });
       return {
         type: 'fg',
         total: filtered.length,
         totalAll: idx.fgItems.length,
+        categoryMeta: idx.fgCategoryMeta,
         items: filtered.slice(start, start + max),
       };
     }
