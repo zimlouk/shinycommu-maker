@@ -73,6 +73,13 @@
   --bevel-shadow: 0 3px 14px rgba(84, 70, 102, 0.07);
   --btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.96), 0 1px 2px rgba(84, 70, 102, 0.08);
   --float-shadow: 0 12px 32px rgba(68, 56, 84, 0.16);
+
+  /* Delicate enza capsule scrollbar palette */
+  --scroll-track: rgba(118, 102, 136, 0.08);
+  --scroll-track-border: rgba(118, 102, 136, 0.16);
+  --scroll-thumb: rgba(136, 114, 156, 0.44);
+  --scroll-thumb-hover: rgba(223, 45, 124, 0.68);
+  --scroll-thumb-active: #df2d7c;
 }
 
 [data-theme="night"] {
@@ -120,6 +127,12 @@
   --bevel-shadow: 0 4px 18px rgba(0, 0, 0, 0.32);
   --btn-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 1px 3px rgba(0, 0, 0, 0.25);
   --float-shadow: 0 16px 40px rgba(0, 0, 0, 0.54);
+
+  --scroll-track: rgba(206, 194, 232, 0.08);
+  --scroll-track-border: rgba(206, 194, 232, 0.16);
+  --scroll-thumb: rgba(196, 180, 228, 0.38);
+  --scroll-thumb-hover: rgba(255, 118, 179, 0.72);
+  --scroll-thumb-active: #ff68ab;
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -1230,10 +1243,11 @@ button, select { cursor: pointer; }
  * ============================================================================ */
 
 .bottom-dock {
-  flex: 0 0 218px;
-  height: 218px;
+  flex: 0 0 222px;
+  height: 222px;
   display: flex;
   flex-direction: column;
+  padding-bottom: 4px;
   background: var(--panel-bg);
   backdrop-filter: blur(12px);
   border-top: 1px solid var(--enza-stroke-soft);
@@ -1242,8 +1256,8 @@ button, select { cursor: pointer; }
 }
 
 .commu-workspace[data-dock="rhythm"] .bottom-dock {
-  flex: 0 0 256px;
-  height: 256px;
+  flex: 0 0 260px;
+  height: 260px;
 }
 
 .dock-toolbar {
@@ -1304,13 +1318,18 @@ button, select { cursor: pointer; }
   gap: 4px;
   padding-right: 12px;
   overflow-x: auto;
-  scrollbar-width: thin;
   mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent 100%);
   -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 14px), transparent 100%);
 }
 
-.act-tabs::-webkit-scrollbar { height: 4px; }
-.act-tabs::-webkit-scrollbar-thumb { background: rgba(92, 81, 96, 0.22); border-radius: 999px; }
+.act-tabs::-webkit-scrollbar { height: 5px; }
+.act-tabs::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+.act-tabs::-webkit-scrollbar-track { background: transparent; }
+.act-tabs::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+}
+.act-tabs::-webkit-scrollbar-thumb:hover { background: var(--scroll-thumb-hover); }
 
 .act-tab {
   flex: 0 0 auto;
@@ -1348,10 +1367,9 @@ button, select { cursor: pointer; }
   display: flex;
   align-items: stretch;
   gap: 9px;
-  padding: 10px 14px 12px;
+  padding: 9px 14px 8px;
   overflow-x: auto;
   overflow-y: hidden;
-  scrollbar-width: thin;
 }
 
 .film-card {
@@ -1603,7 +1621,97 @@ button, select { cursor: pointer; }
   min-height: 0;
   overflow-x: auto;
   overflow-y: hidden;
-  padding: 6px 14px 10px 10px;
+  padding: 6px 14px 7px 10px;
+}
+
+/* Unified enza Capsule Scrollbars (Bottom Timeline Rails + Side/Drawer Panels) */
+.filmstrip-scroll::-webkit-scrollbar,
+.rhythm-scroll::-webkit-scrollbar {
+  height: 11px;
+}
+
+.filmstrip-scroll::-webkit-scrollbar-button,
+.rhythm-scroll::-webkit-scrollbar-button,
+.side-dock-body::-webkit-scrollbar-button,
+.drawer-body::-webkit-scrollbar-button,
+.dialog-body::-webkit-scrollbar-button {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+.filmstrip-scroll::-webkit-scrollbar-track,
+.rhythm-scroll::-webkit-scrollbar-track {
+  background: var(--scroll-track);
+  border-radius: 999px;
+  margin: 0 14px;
+  box-shadow: inset 0 0 0 1px var(--scroll-track-border);
+}
+
+.rhythm-scroll::-webkit-scrollbar-track {
+  margin: 0 14px 0 10px;
+}
+
+.filmstrip-scroll::-webkit-scrollbar-thumb,
+.rhythm-scroll::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  min-width: 56px;
+}
+
+.filmstrip-scroll::-webkit-scrollbar-thumb:hover,
+.rhythm-scroll::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
+}
+
+.filmstrip-scroll::-webkit-scrollbar-thumb:active,
+.rhythm-scroll::-webkit-scrollbar-thumb:active {
+  background: var(--scroll-thumb-active);
+  background-clip: content-box;
+}
+
+.side-dock-body::-webkit-scrollbar,
+.drawer-body::-webkit-scrollbar,
+.dialog-body::-webkit-scrollbar {
+  width: 8px;
+}
+
+.side-dock-body::-webkit-scrollbar-track,
+.drawer-body::-webkit-scrollbar-track,
+.dialog-body::-webkit-scrollbar-track {
+  background: transparent;
+  margin: 6px 0;
+}
+
+.side-dock-body::-webkit-scrollbar-thumb,
+.drawer-body::-webkit-scrollbar-thumb,
+.dialog-body::-webkit-scrollbar-thumb {
+  background: var(--scroll-thumb);
+  border-radius: 999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+
+.side-dock-body::-webkit-scrollbar-thumb:hover,
+.drawer-body::-webkit-scrollbar-thumb:hover,
+.dialog-body::-webkit-scrollbar-thumb:hover {
+  background: var(--scroll-thumb-hover);
+  background-clip: content-box;
+}
+
+@supports not selector(::-webkit-scrollbar) {
+  .filmstrip-scroll,
+  .rhythm-scroll,
+  .act-tabs,
+  .side-dock-body,
+  .drawer-body,
+  .dialog-body {
+    scrollbar-width: thin;
+    scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+  }
 }
 
 .rhythm-tracks {
