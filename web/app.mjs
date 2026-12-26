@@ -1,6 +1,7 @@
 import { createProject } from '/core/schema.mjs';
 import {
   applyMutations,
+  computeStageStateAt,
   findRowByUid,
   flattenRows,
   stripCnNewlines,
@@ -82,9 +83,17 @@ function syncDirtyState() {
   state.dirty = state.savedFingerprint !== '' && computeProjectFingerprint(state.project) !== state.savedFingerprint;
 }
 
-function confirmDiscardUnsaved(actionText) {
+async function confirmDiscardUnsaved(actionText) {
   if (!state.dirty) return true;
-  return window.confirm(`当前工程「${state.project?.title || ''}」有未保存修改，确定要丢弃更改并${actionText}吗？`);
+  return drawers.openConfirmDialog({
+    tag: '未保存提醒',
+    title: '放弃未保存的修改？',
+    message: `当前工程「${state.project?.title || ''}」还有未保存修改。`,
+    detail: `继续${actionText}会丢弃当前草稿；如需保留，请先取消并按 Ctrl+S 保存。`,
+    confirmText: '放弃并继续',
+    cancelText: '先留在这里',
+    danger: true,
+  });
 }
 
 window.addEventListener('beforeunload', ev => {
@@ -94,6 +103,9 @@ window.addEventListener('beforeunload', ev => {
 });
 
 function toast(message, tone = 'info') {
+  while (toastRegion.children.length >= 2) {
+    toastRegion.firstElementChild.remove();
+  }
   const el = document.createElement('div');
   el.className = 'toast';
   if (tone !== 'info') el.dataset.tone = tone;
@@ -150,7 +162,7 @@ function renderProjectSelect() {
       projectMenu.hidden = true;
       btnProjectMenu.setAttribute('aria-expanded', 'false');
       if (isCur) return;
-      if (!confirmDiscardUnsaved(`切换到《${p.title}》`)) return;
+      if (!(await confirmDiscardUnsaved(`切换到《${p.title}》`))) return;
       try {
         const proj = await api.loadProject(p.id);
         loadProjectObject(proj, { resetHistory: true });
@@ -225,11 +237,11 @@ async function runLint() {
   return state.lintReport;
 }
 
-function renderAll({ scrubImmediate = false, scrollToSelected = false, keepDom = false } = {}) {
+function renderAll({ scrubImmediate = false, scrollToSelected = false, keepDom = false, smoothScroll = true } = {}) {
   ensureValidSelection();
   updateTopbarState();
   scriptPane.render({ scrollToSelected, keepDom });
-  rhythmView.render({ scrollToSelected, keepDom });
+  rhythmView.render({ scrollToSelected, keepDom, smoothScroll });
   stagePane.scheduleScrub({ immediate: scrubImmediate });
 }
 
@@ -341,7 +353,7 @@ const ctx = {
     state.activeActId = act.id;
     state.selectedUid = act.rows[0]?.uid || null;
     state.multiSelectedUids.clear();
-    renderAll({ scrubImmediate: true, scrollToSelected: true });
+    renderAll({ scrubImmediate: true, scrollToSelected: true, smoothScroll: false });
   },
 
   selectRowByUid: (uid, { scroll = false } = {}) => {
@@ -506,12 +518,20 @@ const ctx = {
     renderAll({ scrubImmediate: true, scrollToSelected: true });
   },
 
-  deleteActiveAct: (targetActId = null) => {
+  deleteActiveAct: async (targetActId = null) => {
     if (!state.project || state.project.acts.length <= 1) return;
     const curId = targetActId || state.activeActId;
     const act = state.project.acts.find(a => a.id === curId);
     if (!act) return;
-    if (!window.confirm(`确定要删除分幕「${act.name}」（共 ${act.rows.length} 行）吗？删除后可通过撤销恢复。`)) return;
+    const ok = await drawers.openConfirmDialog({
+      tag: '分幕管理',
+      title: '确认删除分幕',
+      message: `确定要删除分幕「${act.name}」（共 ${act.rows.length} 行）吗？`,
+      detail: '删除后仍可通过顶栏「撤销」(Ctrl+Z) 一键恢复。',
+      confirmText: '确认删除',
+      danger: true,
+    });
+    if (!ok) return;
     commitMutation([{ op: 'delete_act', actId: curId }], '删除幕', { scrubImmediate: true });
     const first = state.project.acts[0];
     state.activeActId = first.id;
@@ -525,6 +545,21 @@ const ctx = {
   commitCharacterTransform: (charLabel, { x, y }) => {
     const row = getSelectedRow();
     if (!row) return;
+    // Protect rows already controlling a different actor: insert a clean positioning row instead of hijacking & leaking animations!
+    if (row.charLabel && row.charLabel !== charLabel) {
+      const curDisp = (state.project?.cast || []).find(c => c.charLabel === row.charLabel)?.speaker || row.charLabel;
+      const tgtDisp = (state.project?.cast || []).find(c => c.charLabel === charLabel)?.speaker || charLabel;
+      pendingCharFocusHint = null;
+      ctx.insertRowAfterSelected({
+        charLabel,
+        charPosition: { x, y, order: 0 },
+        textFrame: 'off',
+        waitType: 'time',
+        waitTime: 0,
+      });
+      toast(`原行正在演出「${curDisp}」，已自动在后插入「${tgtDisp}」走位行 (${x}, ${y})（Ctrl+Z 可撤销）`, 'ok');
+      return;
+    }
     const nextPos = { x, y, order: row.charPosition?.order ?? 0 };
     ctx.patchSelectedRow({ charLabel, charPosition: nextPos }, `拖动 ${charLabel} 至 (${x}, ${y})`, { scrubImmediate: true });
   },
@@ -533,7 +568,16 @@ const ctx = {
     const row = getSelectedRow();
     if (row && !row.charLabel && charLabel) {
       pendingCharFocusHint = null;
-      ctx.patchSelectedRow({ charLabel }, `选中角色 ${charLabel}`);
+      const stageState = state.project ? computeStageStateAt(state.project, getSelectedFlatIndex()) : null;
+      const alreadyOnStage = Boolean(stageState?.activeCharacters?.some(c => c.charLabel === charLabel));
+      const castMember = (state.project?.cast || []).find(c => c.charLabel === charLabel);
+      const patch = { charLabel };
+      if (!alreadyOnStage && castMember) {
+        patch.charType = castMember.charType;
+        patch.charCategory = castMember.charCategory || 'stand';
+        patch.charId = castMember.charId;
+      }
+      ctx.patchSelectedRow(patch, `选中角色 ${castMember?.speaker || charLabel}`);
     } else if (row && charLabel && row.charLabel !== charLabel) {
       pendingCharFocusHint = charLabel;
     } else {
@@ -625,6 +669,7 @@ const ctx = {
   },
 
   confirmDiscardUnsaved,
+  confirmDialog: opts => drawers.openConfirmDialog(opts),
   openPicker: (type, opts) => drawers.openPicker(type, opts),
   openBatchVoice: () => drawers.openBatchVoiceDialog(),
   openProjectSettings: () => drawers.openProjectSettingsDrawer(),
@@ -681,7 +726,7 @@ document.getElementById('btn-hud-wait')?.addEventListener('click', () => {
 document.getElementById('btn-hud-curtain')?.addEventListener('click', () => {
   ctx.insertRowAfterSelected({
     effectLabel: 'curtain',
-    effectTarget: { type: 'rect', color: '#000000', alpha: 0 },
+    effectTarget: { type: 'rect', color: '000000', alpha: 0 },
     effectValue: { type: 'to', alpha: 1, time: 500 },
   });
   toast('已插入黑幕渐入转场', 'ok');
@@ -699,7 +744,7 @@ document.getElementById('btn-row-insert').addEventListener('click', () => {
 document.getElementById('btn-row-delete').addEventListener('click', () => ctx.deleteSelectedRow());
 
 // Batch actions
-document.getElementById('btn-batch-merge').addEventListener('click', () => {
+document.getElementById('btn-batch-merge').addEventListener('click', async () => {
   const uids = [...state.multiSelectedUids];
   if (uids.length < 2) {
     toast('至少勾选 2 行台词才可合并', 'info');
@@ -719,7 +764,15 @@ document.getElementById('btn-batch-merge').addEventListener('click', () => {
   }
   if (dropped.length) {
     const uniq = [...new Set(dropped)].join('、');
-    if (!window.confirm(`合并将保留第 1 行的演出，后续行的「${uniq}」会被丢弃。确定继续合并这 ${uids.length} 行吗？`)) return;
+    const ok = await drawers.openConfirmDialog({
+      tag: '批量操作',
+      title: `确认合并选中的 ${uids.length} 行？`,
+      message: `合并将保留第 1 行的演出，后续行的「${uniq}」会被丢弃。`,
+      detail: '合并后仍可通过「撤销」(Ctrl+Z) 恢复原状。',
+      confirmText: '确认合并',
+      danger: true,
+    });
+    if (!ok) return;
   }
   commitMutation([{ op: 'merge', uids }], '合并台词', { scrubImmediate: true });
   state.multiSelectedUids.clear();
@@ -730,10 +783,26 @@ document.getElementById('btn-batch-frame').addEventListener('click', () => {
   if (!uids.length) return;
   drawers.openPicker('text_frame', { batchUids: uids });
 });
-document.getElementById('btn-batch-delete').addEventListener('click', () => {
+document.getElementById('btn-batch-delete').addEventListener('click', async () => {
   const uids = [...state.multiSelectedUids];
   if (!uids.length) return;
-  if (uids.length >= 3 && !window.confirm(`确定要删除勾选的 ${uids.length} 行吗？`)) return;
+  if (uids.length >= 2) {
+    const actCounts = new Map();
+    for (const uid of uids) {
+      const loc = findRowByUid(state.project, uid);
+      if (loc) actCounts.set(loc.act.name, (actCounts.get(loc.act.name) || 0) + 1);
+    }
+    const actSummary = [...actCounts.entries()].map(([name, cnt]) => `「${name}」${cnt} 行`).join('、');
+    const ok = await drawers.openConfirmDialog({
+      tag: '批量删除',
+      title: `确认删除勾选的 ${uids.length} 行？`,
+      message: actSummary ? `即将删除：${actSummary}（共 ${uids.length} 行）。` : `即将移除已勾选的 ${uids.length} 行台词或演出。`,
+      detail: '删除后可通过「撤销」(Ctrl+Z) 一键恢复。',
+      confirmText: '确认删除',
+      danger: true,
+    });
+    if (!ok) return;
+  }
   commitMutation([{ op: 'delete', uids }], '批量删除', { scrubImmediate: true });
   state.multiSelectedUids.clear();
   toast(`已删除 ${uids.length} 行`, 'ok');

@@ -513,6 +513,7 @@ export function computeStageStateAt(project, targetFlatIndex) {
       rowIndex: 0,
       uid: null,
       bg: null,
+      bgOff: false,
       fg: null,
       middleFg: null,
       still: null,
@@ -529,6 +530,7 @@ export function computeStageStateAt(project, targetFlatIndex) {
   const clamped = Math.max(0, Math.min(flat.length - 1, targetFlatIndex));
   const state = {
     bg: null,
+    bgOff: false,
     fg: null,
     middleFg: null,
     still: null,
@@ -545,6 +547,7 @@ export function computeStageStateAt(project, targetFlatIndex) {
     const row = flat[i].row;
     if (row.bg !== undefined) {
       state.bg = row.bg === 'off' ? null : row.bg;
+      state.bgOff = row.bg === 'off';
     }
     if (row.fg !== undefined) {
       state.fg = row.fg === 'off' ? null : row.fg;
@@ -623,11 +626,17 @@ export function computeStageStateAt(project, targetFlatIndex) {
     if (row.effectLabel && row.effectTarget?.type === 'rect') {
       const alpha = row.effectValue?.alpha ?? row.effectTarget.alpha ?? 1;
       if (alpha <= 0) delete state.curtains[row.effectLabel];
-      else state.curtains[row.effectLabel] = {
-        effectLabel: row.effectLabel,
-        color: row.effectTarget.color || '#000000',
-        alpha,
-      };
+      else {
+        const rawColor = String(row.effectTarget.color || '000000').trim().replace(/^#/, '').replace(/^0x/i, '');
+        state.curtains[row.effectLabel] = {
+          effectLabel: row.effectLabel,
+          color: rawColor || '000000',
+          alpha,
+        };
+      }
+    } else if (row.effectLabel && state.curtains[row.effectLabel] && typeof row.effectValue?.alpha === 'number') {
+      if (row.effectValue.alpha <= 0) delete state.curtains[row.effectLabel];
+      else state.curtains[row.effectLabel] = { ...state.curtains[row.effectLabel], alpha: row.effectValue.alpha };
     }
   }
 
@@ -640,6 +649,7 @@ export function computeStageStateAt(project, targetFlatIndex) {
     rowIndex: target.rowIndex,
     uid: target.uid,
     bg: state.bg,
+    bgOff: state.bgOff,
     fg: state.fg,
     middleFg: state.middleFg,
     still: state.still,

@@ -15,6 +15,7 @@
   let ready = false;
   let mode = 'idle'; // 'idle' | 'scrub' | 'play'
   let loadQueue = Promise.resolve();
+  let pendingLoads = 0;
   let snapshotSeq = 0;
   let playSeq = 0;
   let playPrefixCount = 0;
@@ -40,23 +41,47 @@
     }
   }
 
+  function isResourceReady(loader, u) {
+    const res = loader.resources[u];
+    if (!res || !res.isComplete) return false;
+    if (/\/data\.json$/i.test(u) && !res.spineData && !res.error) return false;
+    return true;
+  }
+
   function ensureLoaded(urls) {
     const loader = PIXI.Loader.shared;
     const unique = [...new Set((urls || []).filter(Boolean))];
-    const missing = unique.filter(u => !loader.resources[u]);
-    if (!missing.length) return Promise.resolve();
+    if (!unique.length) return Promise.resolve();
+    if (pendingLoads === 0 && !loader.loading && unique.every(u => isResourceReady(loader, u))) {
+      return Promise.resolve();
+    }
 
-    loadQueue = loadQueue.then(() => new Promise(resolve => {
-      const stillMissing = missing.filter(u => !loader.resources[u]);
-      if (!stillMissing.length) {
-        resolve();
-        return;
+    pendingLoads += 1;
+    const run = loadQueue.then(() => new Promise(resolve => {
+      const execute = () => {
+        const toAdd = unique.filter(u => !loader.resources[u]);
+        const hasUnfinished = unique.some(u => {
+          const res = loader.resources[u];
+          return res && !res.isComplete;
+        });
+        if (!toAdd.length && !hasUnfinished) {
+          resolve();
+          return;
+        }
+        for (const u of toAdd) {
+          try { loader.add(u, u); } catch (_) {}
+        }
+        loader.load(() => resolve());
+      };
+      if (loader.loading) {
+        loader.onComplete.once(execute);
+      } else {
+        execute();
       }
-      for (const u of stillMissing) {
-        try { loader.add(u, u); } catch (_) {}
-      }
-      loader.load(() => resolve());
     }));
+    loadQueue = run.catch(() => {}).finally(() => {
+      pendingLoads = Math.max(0, pendingLoads - 1);
+    });
     return loadQueue;
   }
 
@@ -352,6 +377,11 @@
         player._scenarioPlayer.play(tr.text, 0);
         player._scenarioPlayer.endText();
       }
+    }
+
+    // Preview transient fade-out curtains/flashes (e.g. 白闪转场 / 黑幕渐出) once at real speed on the current row
+    if (cur.effectLabel && cur.effectTarget?.type === 'rect' && (cur.effectTarget.alpha ?? 0) > 0 && cur.effectValue?.alpha === 0) {
+      player._effectLayer.control(cur.effectLabel, cur.effectTarget, cur.effectValue, 1);
     }
 
     // Hide blank dialogue box on pure staging rows (unless user explicitly set textFrame)

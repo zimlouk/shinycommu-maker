@@ -148,7 +148,11 @@ test('HTTP API: CRUD, revision conflict, SSE notifications, search, and studioPr
       assert.ok(romajiRes.total > 0, 'card_icon romaji search "meguru" must match');
       const spineRes = await (await fetch(`${baseUrl}/api/assets/search?type=spine&limit=10`)).json();
       assert.ok(Array.isArray(spineRes.groupMeta) && spineRes.groupMeta.length > 0, 'spine must expose real groupMeta');
+      assert.ok(Array.isArray(spineRes.unitMeta) && spineRes.unitMeta.length >= 8, 'spine must expose 283 unitMeta');
+      assert.ok(Array.isArray(spineRes.idolMeta) && spineRes.idolMeta.length >= 28, 'spine must expose idolMeta');
       assert.ok(!spineRes.items[0]?.isCb, 'spine default sort must place standing sprites before Q-chibi');
+      const nichikaSpine = await (await fetch(`${baseUrl}/api/assets/search?type=spine&unit=shhis&character=024&limit=10`)).json();
+      assert.ok(nichikaSpine.total > 0 && nichikaSpine.items.every(i => i.idolFilterId === '024'), 'spine unit+character filter must return only Nichika');
       const fgCam = await (await fetch(`${baseUrl}/api/assets/search?type=fg&query=${encodeURIComponent('摄像机')}&limit=5`)).json();
       assert.ok(fgCam.items.some(i => i.id === '001741'), 'fg visual catalog must label 001741 as camcorder');
       assert.ok(Array.isArray(fgCam.categoryMeta) && fgCam.categoryMeta.length >= 5, 'fg must expose visual categoryMeta');

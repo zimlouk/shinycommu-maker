@@ -48,6 +48,44 @@ function describeCombo(c) {
   return a1 || a2 || `${c.charAnim1 || ''}`;
 }
 
+const TEXT_CTRL_MODES = [
+  {
+    value: '',
+    short: '常规 · 等点→换页',
+    title: '常规换页（默认 · 99% 对话）',
+    tags: ['等点击', '下句清屏'],
+    example: '普通日常台词：说完停下等玩家点屏幕，下一句清空重新写。',
+  },
+  {
+    value: 'l',
+    short: '同框换行 · 等点→接下',
+    title: '同框分两段（点一下出下段）',
+    tags: ['等点击', '保留并换行'],
+    example: '例：先出「那个……」（停下等点击），玩家点一下后在下面换行接着出「其实我一直想说！」',
+  },
+  {
+    value: 'r',
+    short: '同框连播 · 不等→接下',
+    title: '同框自动换行插演出',
+    tags: ['不等点击', '保留并换行'],
+    example: '例：上半句说完顺手切表情/响音效，不用玩家点，自动在下一行接着写下半句。',
+  },
+  {
+    value: 'n',
+    short: '同行连播 · 不等→同行',
+    title: '同一行中途插演出',
+    tags: ['不等点击', '紧接同一行'],
+    example: '例：「制作人——」（立刻切惊讶立绘+响音效）紧接同一行后面打出「快看！」',
+  },
+  {
+    value: 'cm',
+    short: '自动过场 · 不等→换页',
+    title: '说完直接过场 / 弹选项',
+    tags: ['不等点击', '下句清屏'],
+    example: '例：台词说完不等玩家点，立刻弹出选项按钮或切入黑幕/转场。',
+  },
+];
+
 export function createScriptPane(ctx) {
   const ribbonEl = document.getElementById('dialogue-ribbon');
   const filmstripEl = document.getElementById('filmstrip-view');
@@ -75,7 +113,78 @@ export function createScriptPane(ctx) {
   let logScope = 'all'; // 'all' | 'act'
   let lastRibbonUid = null;
   let editingActId = null;
+  let ctrlGuideEl = null;
   const spineAnimCache = new Map();
+
+  function closeCtrlGuide() {
+    if (ctrlGuideEl) {
+      ctrlGuideEl.remove();
+      ctrlGuideEl = null;
+    }
+  }
+
+  document.addEventListener('pointerdown', ev => {
+    if (!ctrlGuideEl) return;
+    if (ctrlGuideEl.contains(ev.target) || ev.target.closest?.('[data-r="ctrl-help"]')) return;
+    closeCtrlGuide();
+  });
+  document.addEventListener('keydown', ev => {
+    if (ev.key === 'Escape' && ctrlGuideEl) {
+      ev.stopPropagation();
+      closeCtrlGuide();
+    }
+  }, true);
+
+  function toggleCtrlGuide(anchorBtn, curVal, onPick) {
+    if (ctrlGuideEl) {
+      closeCtrlGuide();
+      return;
+    }
+    const pop = document.createElement('div');
+    pop.className = 'ctrl-guide-popover';
+    pop.setAttribute('role', 'dialog');
+    pop.setAttribute('aria-label', '台词衔接方式说明与示例');
+    pop.innerHTML = `
+      <div class="ctrl-guide-head">
+        <div>
+          <span class="enza-capsule-tag">台词衔接方式</span>
+          <span class="ctrl-guide-sub">决定「说完等不等点击」与「下句是否保留本句」，点击可直接选用</span>
+        </div>
+        <button type="button" class="act-mini-btn" data-cg-close title="关闭说明">✕</button>
+      </div>
+      <div class="ctrl-guide-list">
+        ${TEXT_CTRL_MODES.map(m => `
+          <button type="button" class="ctrl-guide-item" data-cg-val="${escapeHtml(m.value)}" ${curVal === m.value ? 'data-active="true"' : ''}>
+            <div class="ctrl-guide-item-top">
+              <strong>${escapeHtml(m.title)}</strong>
+              <span class="ctrl-guide-tags">
+                ${m.tags.map(t => `<span class="cue-tag ${t === '不等点击' ? 'warn' : (t.includes('保留') || t.includes('紧接') ? 'bgm' : '')}">${escapeHtml(t)}</span>`).join('')}
+              </span>
+            </div>
+            <div class="ctrl-guide-example">${escapeHtml(m.example)}</div>
+          </button>
+        `).join('')}
+      </div>
+    `;
+    pop.querySelector('[data-cg-close]')?.addEventListener('click', closeCtrlGuide);
+    pop.querySelectorAll('[data-cg-val]').forEach(btn => {
+      btn.addEventListener('click', () => {
+        const next = btn.dataset.cgVal;
+        closeCtrlGuide();
+        onPick(next);
+      });
+    });
+    document.body.appendChild(pop);
+    ctrlGuideEl = pop;
+
+    const rect = anchorBtn.getBoundingClientRect();
+    const popW = Math.min(420, window.innerWidth - 24);
+    pop.style.width = `${popW}px`;
+    const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left - 110));
+    const bottom = Math.max(12, window.innerHeight - rect.top + 8);
+    pop.style.left = `${Math.round(left)}px`;
+    pop.style.bottom = `${Math.round(bottom)}px`;
+  }
 
   // Horizontal wheel scroll on filmstrip for smooth film-editor scrubbing
   filmstripEl.addEventListener('wheel', ev => {
@@ -116,14 +225,29 @@ export function createScriptPane(ctx) {
     return map;
   }
 
-  function computeEffectiveBgByUid(project) {
+  function computeEffectiveVisualByUid(project) {
     const map = new Map();
     let curBg = null;
+    const curtains = {};
     for (const entry of flattenRows(project)) {
-      if (entry.row.bg !== undefined) {
-        curBg = entry.row.bg === 'off' ? null : entry.row.bg;
+      const row = entry.row;
+      if (row.bg !== undefined) {
+        curBg = row.bg === 'off' ? null : row.bg;
       }
-      map.set(entry.uid, curBg);
+      if (row.effectLabel && row.effectTarget?.type === 'rect') {
+        const alpha = row.effectValue?.alpha ?? row.effectTarget.alpha ?? 1;
+        if (alpha <= 0) delete curtains[row.effectLabel];
+        else {
+          const hex = String(row.effectTarget.color || '000000').trim().replace(/^#/, '').replace(/^0x/i, '');
+          curtains[row.effectLabel] = { color: `#${hex || '000000'}`, alpha };
+        }
+      } else if (row.effectLabel && curtains[row.effectLabel] && typeof row.effectValue?.alpha === 'number') {
+        if (row.effectValue.alpha <= 0) delete curtains[row.effectLabel];
+        else curtains[row.effectLabel] = { ...curtains[row.effectLabel], alpha: row.effectValue.alpha };
+      }
+      const activeCurtains = Object.values(curtains);
+      const topCurtain = activeCurtains.length ? activeCurtains[activeCurtains.length - 1] : null;
+      map.set(entry.uid, { bg: curBg, curtain: topCurtain });
     }
     return map;
   }
@@ -139,7 +263,13 @@ export function createScriptPane(ctx) {
       const isEnter = row.charEffect?.type === 'from' && row.charEffect.alpha === 0;
       parts.push(`${disp} ${isExit ? '退场' : (isEnter ? '入场' : '动作')}`);
     }
-    if (row.effectTarget?.type === 'rect') parts.push(row.effectTarget.color === '#ffffff' ? '白幕' : '黑幕');
+    if (row.effectTarget?.type === 'rect') {
+      const hex = String(row.effectTarget.color || '000000').replace(/^#/, '').toLowerCase();
+      const isWhite = hex === 'ffffff';
+      const targetAlpha = row.effectValue?.alpha ?? row.effectTarget.alpha ?? 1;
+      if (isWhite) parts.push(targetAlpha <= 0 ? '白闪转场' : '白幕');
+      else parts.push(targetAlpha <= 0 ? '黑幕渐出' : '黑幕渐入');
+    }
     if (row.waitType === 'time' && row.waitTime) parts.push(`停顿 ${row.waitTime}ms`);
     if (row.select) parts.push(`选项：${row.select}`);
     return parts.join(' · ') || '空演出行';
@@ -161,6 +291,7 @@ export function createScriptPane(ctx) {
     if (!force && lastRibbonUid === row.uid && ribbonEl.contains(document.activeElement)) {
       return;
     }
+    if (lastRibbonUid !== row.uid) closeCtrlGuide();
     lastRibbonUid = row.uid;
 
     const meta = resolveSpeakerMeta(row.speaker, project.cast || []);
@@ -179,7 +310,7 @@ export function createScriptPane(ctx) {
     const voiceUrl = mediaAudioUrl('voice', row.voice);
     const baseWait = project.settings?.viewerAutoBaseWaitMs ?? 800;
     const isSlot = typeof row._studio?.slotMs === 'number';
-    const isPauseRow = !isSlot && row.waitType === 'time';
+    const isPauseRow = !isSlot && (!dialogue(row) || row.waitType === 'time');
     const timingLabel = isSlot ? '槽位时长' : (isPauseRow ? '停顿时长' : 'AUTO 等待');
     const timingHint = isSlot
       ? `整句对齐总时长（含 ${baseWait}ms 基础等待，换算为自动等待时间）`
@@ -193,14 +324,12 @@ export function createScriptPane(ctx) {
         <span class="ribbon-label"><span>说话人 · #${ctx.getSelectedFlatIndex() + 1}</span></span>
         <input class="ribbon-input" type="text" data-r="speaker" list="${listId}" value="${escapeHtml(row.speaker || '')}" placeholder="旁白/留空">
         <datalist id="${listId}">${castNames.map(n => `<option value="${escapeHtml(n)}"></option>`).join('')}</datalist>
-        <select class="ribbon-select" data-r="textCtrl" aria-label="台词翻页方式" style="height:24px;padding:0 6px;font-size:11.5px">
-          <option value="">默认 · 说完等点击翻页</option>
-          <option value="p">说完等点击翻页</option>
-          <option value="l">说完等点击换行</option>
-          <option value="r">自动换行继续播</option>
-          <option value="n">同行接着继续播</option>
-          <option value="cm">自动清屏继续播</option>
-        </select>
+        <div class="ribbon-ctrl-row">
+          <select class="ribbon-select" data-r="textCtrl" aria-label="本句说完后如何衔接到下一行" title="决定本句说完后是否等点击以及下一句是否清空当前文字；点右侧「?」看演出示例" style="height:24px;padding:0 5px;font-size:11.5px">
+            ${TEXT_CTRL_MODES.map(m => `<option value="${escapeHtml(m.value)}">${escapeHtml(m.short)}</option>`).join('')}
+          </select>
+          <button type="button" class="ribbon-help-btn" data-r="ctrl-help" title="查看 5 种台词衔接方式的实际演出示例（点击即可选用）" aria-label="查看台词衔接方式说明">?</button>
+        </div>
       </div>
 
       <div class="ribbon-cell">
@@ -236,15 +365,37 @@ export function createScriptPane(ctx) {
     `;
 
     const ctrlSel = ribbonEl.querySelector('[data-r="textCtrl"]');
-    ctrlSel.value = row.textCtrl || '';
+    ctrlSel.value = row.textCtrl === 'p' ? '' : (row.textCtrl || '');
 
     const spkInp = ribbonEl.querySelector('[data-r="speaker"]');
     const jaInp = ribbonEl.querySelector('[data-r="ja"]');
     const cnInp = ribbonEl.querySelector('[data-r="cn"]');
     const timeInp = ribbonEl.querySelector('[data-r="timing"]');
     const applyTimingBtn = ribbonEl.querySelector('[data-r="apply-timing"]');
+    const timingRowEl = ribbonEl.querySelector('.ribbon-timing-row');
+    const timingTagEl = ribbonEl.querySelector('.ribbon-timing-tag');
     const vFile = ribbonEl.querySelector('[data-r="v-file"]');
     let committedTimingText = String(timingVal ?? '');
+
+    const getLiveTimingMeta = () => {
+      const sel = ctx.getSelectedRow();
+      const curRow = (sel && sel.uid === row.uid) ? sel : row;
+      const liveHasText = Boolean(
+        (jaInp?.value || '').trim()
+        || (cnInp?.value || '').trim()
+        || dialogue(curRow),
+      );
+      const liveIsSlot = typeof curRow._studio?.slotMs === 'number';
+      const liveIsPause = !liveIsSlot && (!liveHasText || curRow.waitType === 'time');
+      const label = liveIsSlot ? '槽位时长' : (liveIsPause ? '停顿时长' : 'AUTO 等待');
+      const hint = liveIsSlot
+        ? `整句对齐总时长（含 ${baseWait}ms 基础等待，换算为自动等待时间）`
+        : (liveIsPause
+          ? '空镜 / 过场停顿等待时间（对应胶片上的「停 xxxx ms」）'
+          : '自动播放模式下本句播完后额外等待翻页的时间');
+      const val = liveIsSlot ? curRow._studio.slotMs : (liveIsPause ? (curRow.waitTime ?? '') : (curRow.autoWaitTime ?? ''));
+      return { curRow, isSlot: liveIsSlot, isPause: liveIsPause, label, hint, val };
+    };
 
     const syncTimingDirty = () => {
       if (!applyTimingBtn) return;
@@ -254,7 +405,19 @@ export function createScriptPane(ctx) {
       else delete applyTimingBtn.dataset.dirty;
     };
 
+    const syncTimingModeUi = () => {
+      const meta = getLiveTimingMeta();
+      if (timingTagEl) timingTagEl.textContent = meta.label;
+      if (timingRowEl) timingRowEl.title = `${meta.hint}（仅作用于左侧时长数值；说话人与中/日台词均为输入即实时生效）`;
+      if (timeInp.value.trim() === committedTimingText) {
+        committedTimingText = String(meta.val ?? '');
+        timeInp.value = committedTimingText;
+        syncTimingDirty();
+      }
+    };
+
     const commitTiming = ({ notify = false } = {}) => {
+      const meta = getLiveTimingMeta();
       const raw = timeInp.value.trim();
       const num = raw === '' ? undefined : Math.max(0, Math.round(Number(raw)));
       if (raw !== '' && !Number.isFinite(num)) {
@@ -262,26 +425,34 @@ export function createScriptPane(ctx) {
         return;
       }
       if (raw === committedTimingText) {
-        if (notify) ctx.toast(`${timingLabel}当前已是 ${num != null ? `${num} ms` : '默认'}`);
+        if (notify) ctx.toast(`${meta.label}当前已是 ${num != null ? `${num} ms` : '默认'}`);
         return;
       }
       committedTimingText = num == null ? '' : String(num);
       timeInp.value = committedTimingText;
       syncTimingDirty();
-      if (isSlot) {
-        const studio = { ...(row._studio || {}) };
+      if (meta.isSlot) {
+        const studio = { ...(meta.curRow._studio || {}) };
         if (num === undefined) delete studio.slotMs;
         else studio.slotMs = num;
         ctx.patchSelectedRow({
           _studio: Object.keys(studio).length ? studio : undefined,
           ...(num ? { autoWaitTime: Math.max(1, num - baseWait) } : {}),
         }, '调整槽位时长');
-      } else if (isPauseRow) {
-        ctx.patchSelectedRow(num ? { waitType: 'time', waitTime: num } : { waitType: undefined, waitTime: undefined }, '调整停顿时长');
+      } else if (meta.isPause) {
+        ctx.patchSelectedRow(
+          num != null
+            ? { waitType: 'time', waitTime: num, ...(meta.curRow.autoWaitTime !== undefined ? { autoWaitTime: undefined } : {}) }
+            : { waitType: undefined, waitTime: undefined },
+          '调整停顿时长',
+        );
       } else {
-        ctx.patchSelectedRow({ autoWaitTime: num }, '调整 AUTO 等待');
+        ctx.patchSelectedRow({
+          autoWaitTime: num,
+          ...(meta.curRow.waitType === 'time' ? { waitType: undefined, waitTime: undefined } : {}),
+        }, '调整 AUTO 等待');
       }
-      if (notify) ctx.toast(`已生效：${timingLabel} ${num != null ? `${num} ms` : '默认'}`, 'ok');
+      if (notify) ctx.toast(`已生效：${meta.label} ${num != null ? `${num} ms` : '默认'}`, 'ok');
     };
     activeCommitTiming = () => {
       if (timeInp.isConnected && timeInp.value.trim() !== committedTimingText) {
@@ -314,18 +485,20 @@ export function createScriptPane(ctx) {
     });
 
     ctrlSel.addEventListener('change', () => {
-      ctx.patchSelectedRow({ textCtrl: ctrlSel.value || undefined }, '修改翻页方式', { keepDom: true });
+      ctx.patchSelectedRow({ textCtrl: ctrlSel.value || undefined }, '修改翻页方式');
     });
 
     jaInp.addEventListener('input', () => {
       const val = jaInp.value;
       ribbonEl.querySelector('[data-cnt="ja"]').textContent = `${val.length} 字`;
+      const curRow = ctx.getSelectedRow() || row;
       const patch = { text: val ? val.replace(/\n/g, '\r\n') : undefined, text_ja: undefined };
-      if (val.trim() && row.waitType === 'time') {
+      if (val.trim() && curRow.waitType === 'time') {
         patch.waitType = undefined;
         patch.waitTime = undefined;
       }
       ctx.patchSelectedRow(patch, '编辑日文台词', { keepDom: true, coalesceKey: `ja:${row.uid}` });
+      syncTimingModeUi();
       syncCardPreview();
     });
 
@@ -334,12 +507,14 @@ export function createScriptPane(ctx) {
       ribbonEl.querySelector('[data-cnt="cn"]').textContent = `${val.length} 字`;
       const cleanBtn = ribbonEl.querySelector('[data-r="clean-cn-nl"]');
       if (cleanBtn) cleanBtn.hidden = !/[\r\n]/.test(val);
+      const curRow = ctx.getSelectedRow() || row;
       const patch = { text_cn: val ? val.replace(/\r\n/g, '\n') : undefined };
-      if (val.trim() && row.waitType === 'time') {
+      if (val.trim() && curRow.waitType === 'time') {
         patch.waitType = undefined;
         patch.waitTime = undefined;
       }
       ctx.patchSelectedRow(patch, '编辑中文翻译', { keepDom: true, coalesceKey: `cn:${row.uid}` });
+      syncTimingModeUi();
       syncCardPreview();
     });
 
@@ -366,8 +541,17 @@ export function createScriptPane(ctx) {
     vFile.addEventListener('change', () => uploadVoiceFile(vFile.files?.[0]));
 
     ribbonEl.onclick = ev => {
-      const act = ev.target.closest('button[data-r]')?.dataset.r;
+      const btn = ev.target.closest('button[data-r]');
+      const act = btn?.dataset.r;
       if (act === 'apply-timing') commitTiming({ notify: true });
+      else if (act === 'ctrl-help') {
+        toggleCtrlGuide(btn, ctrlSel.value, nextVal => {
+          ctrlSel.value = nextVal;
+          ctx.patchSelectedRow({ textCtrl: nextVal || undefined }, '修改台词衔接方式');
+          const picked = TEXT_CTRL_MODES.find(m => m.value === nextVal);
+          if (picked) ctx.toast(`已切换：${picked.title}`, 'ok');
+        });
+      }
       else if (act === 'clean-cn-nl') {
         const cleaned = cnInp.value.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
         ctx.patchSelectedRow({ text_cn: cleaned || undefined }, '整理中文换行');
@@ -472,8 +656,11 @@ export function createScriptPane(ctx) {
       btn.title = isRhythm ? `点击定位到「${act.name}」在全剧总轨的起点（双击可改名）` : `点击切换到「${act.name}」（双击可改名）`;
       btn.innerHTML = `<span>${escapeHtml(act.name)}</span><span style="opacity:.7;font-size:10.5px">${act.rows.length}</span>`;
       btn.addEventListener('click', () => {
+        if (act.id === ctx.getActiveActId()) {
+          if (ctx.getDockMode?.() === 'rhythm') ctx.scrollRhythmToAct?.(act.id);
+          return;
+        }
         ctx.selectAct(act.id);
-        if (ctx.getDockMode?.() === 'rhythm') ctx.scrollRhythmToAct?.(act.id);
       });
       btn.addEventListener('dblclick', ev => {
         ev.stopPropagation();
@@ -551,7 +738,7 @@ export function createScriptPane(ctx) {
     const activeActId = ctx.getActiveActId();
     const flat = flattenRows(project).filter(e => e.actId === activeActId);
     const issueMap = buildIssueMap();
-    const bgByUid = computeEffectiveBgByUid(project);
+    const visualByUid = computeEffectiveVisualByUid(project);
     const selectedUid = ctx.getSelectedUid();
     const selRowIdx = flat.findIndex(e => e.uid === selectedUid);
     if (btnRowPrevMove) btnRowPrevMove.disabled = selRowIdx <= 0;
@@ -602,7 +789,9 @@ export function createScriptPane(ctx) {
     for (const entry of flat) {
       const row = entry.row;
       const meta = resolveSpeakerMeta(row.speaker, project.cast || []);
-      const effBg = bgByUid.get(entry.uid);
+      const effVisual = visualByUid.get(entry.uid) || { bg: null, curtain: null };
+      const effBg = effVisual.bg;
+      const effCurtain = effVisual.curtain;
       const issues = issueMap.get(entry.uid) || [];
       const ja = japanese(row);
       const cn = chinese(row);
@@ -635,6 +824,7 @@ export function createScriptPane(ctx) {
       card.innerHTML = `
         <div class="film-card-top">
           ${effBg ? `<img class="film-card-bg" src="${bgThumbUrl(effBg)}" alt="" loading="lazy">` : ''}
+          ${effCurtain ? `<div class="film-card-curtain" style="background:${escapeHtml(effCurtain.color)};opacity:${effCurtain.alpha}"></div>` : ''}
           <div class="film-card-overlay">
             <label class="film-idx-pill" title="勾选以多选批处理">
               <input type="checkbox" ${multi.has(entry.uid) ? 'checked' : ''} aria-label="多选第 ${entry.flatIndex + 1} 行">
@@ -753,22 +943,45 @@ export function createScriptPane(ctx) {
           <button type="button" class="enza-btn compact" data-fh="switch">本行改控「${escapeHtml(tgtDisp)}」</button>
         </div>
       `;
+      const tgtOnStage = state.activeCharacters.some(c => c.charLabel === focusHintLabel);
       banner.querySelector('[data-fh="insert"]').addEventListener('click', () => {
         ctx.clearPendingCharFocusHint?.();
-        ctx.insertRowAfterSelected({
+        const newRow = {
           charLabel: focusHintLabel,
           textFrame: 'off',
           waitType: 'time',
           waitTime: 0,
-        });
+        };
+        if (!tgtOnStage && tgtCast) {
+          newRow.charType = tgtCast.charType;
+          newRow.charCategory = tgtCast.charCategory || 'stand';
+          newRow.charId = tgtCast.charId;
+          newRow.charPosition = { x: 568, y: 640, order: 0 };
+        }
+        ctx.insertRowAfterSelected(newRow);
       });
       banner.querySelector('[data-fh="switch"]').addEventListener('click', () => {
         ctx.clearPendingCharFocusHint?.();
-        const patch = { charLabel: focusHintLabel };
-        if (row.charId && tgtCast) {
+        const patch = {
+          charLabel: focusHintLabel,
+          charAnim1: undefined, charAnim2: undefined, charAnim3: undefined,
+          charAnim4: undefined, charAnim5: undefined, charLipAnim: undefined,
+          charAnim3Loop: undefined,
+        };
+        if (tgtOnStage) {
+          if (row.charId) {
+            patch.charType = undefined;
+            patch.charCategory = undefined;
+            patch.charId = undefined;
+          }
+        } else if (tgtCast) {
           patch.charType = tgtCast.charType;
           patch.charCategory = tgtCast.charCategory || 'stand';
           patch.charId = tgtCast.charId;
+        } else if (row.charId) {
+          patch.charType = undefined;
+          patch.charCategory = undefined;
+          patch.charId = undefined;
         }
         ctx.patchSelectedRow(patch, `切换本行操控角色为 ${tgtDisp}`);
       });
@@ -815,13 +1028,20 @@ export function createScriptPane(ctx) {
         b.textContent = m.speaker || m.charLabel;
         b.title = `绑定本行操控「${m.speaker || m.charLabel}」`;
         b.addEventListener('click', () => {
-          const switchingChar = row.charLabel && row.charLabel !== m.charLabel;
+          if (row.charLabel === m.charLabel) {
+            ctx.clearPendingCharFocusHint?.();
+            return;
+          }
+          if (row.charLabel && row.charLabel !== m.charLabel) {
+            ctx.focusCharacterEditor(m.charLabel);
+            return;
+          }
           const alreadyOnStage = state.activeCharacters.some(c => c.charLabel === m.charLabel);
           const patch = { charLabel: m.charLabel };
-          if (switchingChar || !alreadyOnStage || row.charId) {
-            patch.charType = switchingChar ? m.charType : (row.charType || m.charType);
-            patch.charCategory = switchingChar ? (m.charCategory || 'stand') : (row.charCategory || m.charCategory || 'stand');
-            patch.charId = switchingChar ? m.charId : (row.charId || m.charId);
+          if (!alreadyOnStage) {
+            patch.charType = m.charType;
+            patch.charCategory = m.charCategory || 'stand';
+            patch.charId = m.charId;
           }
           ctx.patchSelectedRow(patch, `绑定角色 ${m.speaker || m.charLabel}`);
         });
@@ -989,7 +1209,7 @@ export function createScriptPane(ctx) {
       <span class="asset-row-info" title="${escapeHtml(bgTitle)}">背景：${escapeHtml(bgTitle)}</span>
       <div class="asset-row-actions">
         <button type="button" class="enza-btn compact" data-s="bg">选背景</button>
-        <button type="button" class="enza-btn compact" data-s="bg-off" title="在本行主动切为黑屏">切黑屏</button>
+        <button type="button" class="enza-btn compact ${row.bg === 'off' ? 'active' : ''}" data-s="bg-off" aria-pressed="${String(row.bg === 'off')}" title="在本行主动切为黑屏">切黑屏</button>
         ${row.bg ? `<button type="button" class="enza-btn compact danger-ink" data-s="bg-clear" title="撤回本行切景，恢复沿用上一行背景">沿用上行</button>` : ''}
       </div>
     `;
@@ -1091,17 +1311,28 @@ export function createScriptPane(ctx) {
     });
     sceneGroup.appendChild(midFgRow);
 
+    const curRectHex = row.effectTarget?.type === 'rect'
+      ? String(row.effectTarget.color || '000000').replace(/^#/, '').toLowerCase()
+      : '';
+    const curRectEndAlpha = row.effectTarget?.type === 'rect' ? (row.effectValue?.alpha ?? row.effectTarget.alpha ?? 1) : null;
+    const activeCurtainKind = row.effectTarget?.type === 'rect'
+      ? (curRectHex === 'ffffff' ? 'white-flash' : (curRectEndAlpha <= 0 ? 'black-out' : 'black-in'))
+      : '';
+
     const curtainPills = document.createElement('div');
     curtainPills.className = 'combo-pills';
     for (const cp of [
-      { label: '黑幕渐入', patch: { effectLabel: 'curtain', effectTarget: { type: 'rect', color: '#000000', alpha: 0 }, effectValue: { type: 'to', alpha: 1, time: 500 } } },
-      { label: '黑幕渐出', patch: { effectLabel: 'curtain', effectTarget: { type: 'rect', color: '#000000', alpha: 1 }, effectValue: { type: 'to', alpha: 0, time: 500 } } },
-      { label: '白闪转场', patch: { effectLabel: 'curtain', effectTarget: { type: 'rect', color: '#ffffff', alpha: 0.9 }, effectValue: { type: 'to', alpha: 0, time: 450 } } },
-      ...(row.effectTarget ? [{ label: '撤回本行幕布', patch: { effectLabel: undefined, effectTarget: undefined, effectValue: undefined } }] : []),
+      { kind: 'black-in', label: '黑幕渐入', patch: { effectLabel: 'curtain', effectTarget: { type: 'rect', color: '000000', alpha: 0 }, effectValue: { type: 'to', alpha: 1, time: 500 }, waitType: 'effect' } },
+      { kind: 'black-out', label: '黑幕渐出', patch: { effectLabel: 'curtain', effectTarget: { type: 'rect', color: '000000', alpha: 1 }, effectValue: { type: 'to', alpha: 0, time: 500 }, waitType: 'effect' } },
+      { kind: 'white-flash', label: '白闪转场', patch: { effectLabel: 'flash', effectTarget: { type: 'rect', color: 'ffffff', alpha: 0.95 }, effectValue: { type: 'to', alpha: 0, time: 450 }, waitType: 'effect' } },
+      ...(row.effectTarget ? [{ kind: 'clear', label: '撤回本行幕布', patch: { effectLabel: undefined, effectTarget: undefined, effectValue: undefined, ...(row.waitType === 'effect' ? { waitType: undefined } : {}) } }] : []),
     ]) {
       const b = document.createElement('button');
       b.type = 'button';
       b.className = 'combo-pill';
+      const isActiveCurtain = Boolean(cp.kind && cp.kind === activeCurtainKind);
+      if (isActiveCurtain) b.dataset.active = 'true';
+      if (cp.kind !== 'clear') b.setAttribute('aria-pressed', String(isActiveCurtain));
       b.textContent = cp.label;
       b.addEventListener('click', () => ctx.patchSelectedRow(cp.patch, cp.label));
       curtainPills.appendChild(b);
@@ -1162,27 +1393,101 @@ export function createScriptPane(ctx) {
     });
     frameGroup.appendChild(timingGrid);
 
-    const branchGrid = document.createElement('div');
-    branchGrid.className = 'field-grid';
-    branchGrid.innerHTML = `
-      <label class="field"><span class="field-label">跳转标记</span><input type="text" data-ex="label" value="${escapeHtml(row.label || '')}" placeholder="供选项跳到此处"></label>
-      <label class="field"><span class="field-label">跳转目标</span><input type="text" data-ex="nextLabel" value="${escapeHtml(row.nextLabel || '')}" placeholder="填写目标标记名"></label>
-      <label class="field full"><span class="field-label">分支选项文字</span><input type="text" data-ex="select" value="${escapeHtml(row.select || '')}" placeholder="玩家可见的选项按钮文字"></label>
-      <label class="field full"><span class="field-label">导演备注（不写入游戏）</span><input type="text" data-ex="note" value="${escapeHtml(row._studio?.note || '')}"></label>
-    `;
-    branchGrid.addEventListener('change', ev => {
-      const k = ev.target.dataset.ex;
+    const noteField = document.createElement('label');
+    noteField.className = 'field';
+    noteField.innerHTML = `<span class="field-label">导演备注（仅自己看，不写入游戏）</span><input type="text" data-ex="note" value="${escapeHtml(row._studio?.note || '')}" placeholder="记录演出想法、待办或台词修改说明">`;
+    noteField.querySelector('input').addEventListener('input', ev => {
       const val = ev.target.value.trim();
-      if (k === 'note') {
-        const studio = { ...(row._studio || {}) };
-        if (val) studio.note = val;
-        else delete studio.note;
-        ctx.patchSelectedRow({ _studio: Object.keys(studio).length ? studio : undefined }, '更新备注');
-      } else if (k) {
-        ctx.patchSelectedRow({ [k]: val || undefined }, `设置 ${k}`);
-      }
+      const curRow = ctx.getSelectedRow() || row;
+      const studio = { ...(curRow._studio || {}) };
+      if (val) studio.note = val;
+      else delete studio.note;
+      ctx.patchSelectedRow({ _studio: Object.keys(studio).length ? studio : undefined }, '更新备注', { keepDom: true, coalesceKey: `note:${row.uid}` });
     });
-    frameGroup.appendChild(branchGrid);
+    frameGroup.appendChild(noteField);
+
+    // Collapsible Branching & Jump Helper (auto-expanded when row uses select/label/nextLabel)
+    const allFlatForLabels = flattenRows(project);
+    const labelTargets = allFlatForLabels.filter(e => e.row.label);
+    const hasBranchData = Boolean(row.select || row.label || row.nextLabel);
+    const nextDlId = `dl-next-label-${row.uid}`;
+
+    const branchDetails = document.createElement('details');
+    branchDetails.className = 'enza-branch-details';
+    if (hasBranchData) branchDetails.open = true;
+    branchDetails.innerHTML = `
+      <summary class="branch-summary">
+        <span>选项分支与剧情跳转（可选）</span>
+        <span data-branch-status>${hasBranchData ? `<span class="cue-tag bgm">已配置</span>` : `<span style="font-size:10.5px;color:var(--enza-ink-muted)">线性剧情无需填写</span>`}</span>
+      </summary>
+      <div class="branch-body">
+        <div class="branch-help-note">
+          用法：① 给跳转目的地的行起一个「锚点名」（如 <code>route_a</code>）；② 在选项行填「选项按钮文字」并把「完成后跳到」选为 <code>route_a</code>。普通顺序剧情全部留空即可。
+        </div>
+        <div class="field-grid">
+          <label class="field full">
+            <span class="field-label">选项按钮文字（留空 = 普通行）</span>
+            <input type="text" data-ex="select" value="${escapeHtml(row.select || '')}" placeholder="例如：去天台看看（填文字则在舞台弹出选项按钮）">
+          </label>
+          <label class="field full">
+            <span class="field-label">
+              <span>本行完成后跳到（留空 = 播下一行）</span>
+              <span data-next-status></span>
+            </span>
+            <input type="text" list="${nextDlId}" data-ex="nextLabel" value="${escapeHtml(row.nextLabel || '')}" placeholder="${labelTargets.length ? '点击下拉选择已有锚点，或输入目标锚点名' : '填写目标行的锚点名（如 route_a）'}">
+            <datalist id="${nextDlId}">
+              ${labelTargets.map(t => `<option value="${escapeHtml(t.row.label)}">第 ${t.flatIndex + 1} 行 · ${escapeHtml((t.row.speaker || '') + ' ' + japanese(t.row).slice(0, 16))}</option>`).join('')}
+            </datalist>
+          </label>
+          <label class="field full">
+            <span class="field-label">给本行设锚点名（供别处跳过来）</span>
+            <input type="text" data-ex="label" value="${escapeHtml(row.label || '')}" placeholder="例如：route_a / after_choice（不需要被跳转则留空）">
+          </label>
+        </div>
+      </div>
+    `;
+    const nextStatusEl = branchDetails.querySelector('[data-next-status]');
+    const branchStatusEl = branchDetails.querySelector('[data-branch-status]');
+    const syncBranchIndicators = () => {
+      const curProj = ctx.getProject();
+      const curRow = ctx.getSelectedRow() || row;
+      const allTargets = curProj ? flattenRows(curProj).filter(e => e.row.label) : labelTargets;
+      const nlVal = (branchDetails.querySelector('[data-ex="nextLabel"]')?.value || '').trim();
+      const hit = nlVal ? allTargets.find(e => e.row.label === nlVal) : null;
+      if (hit) {
+        nextStatusEl.innerHTML = `<button type="button" class="inline-fix-pill branch-jump-pill" data-jump-uid="${escapeHtml(hit.uid)}" title="跳转到目标行 #${hit.flatIndex + 1}">↗ 定位 #${hit.flatIndex + 1}</button>`;
+        nextStatusEl.querySelector('[data-jump-uid]')?.addEventListener('click', ev => {
+          ev.preventDefault();
+          ev.stopPropagation();
+          ctx.selectRowByUid(hit.uid, { scroll: true });
+        });
+      } else if (nlVal) {
+        nextStatusEl.innerHTML = `<span class="cue-tag warn" title="全剧暂无同名锚点，请给目标行填写「给本行设锚点名」">⚠ 未找到锚点</span>`;
+      } else {
+        nextStatusEl.innerHTML = '';
+      }
+      const anySet = Boolean(
+        (branchDetails.querySelector('[data-ex="select"]')?.value || '').trim()
+        || nlVal
+        || (branchDetails.querySelector('[data-ex="label"]')?.value || '').trim()
+        || curRow.select || curRow.nextLabel || curRow.label,
+      );
+      branchStatusEl.innerHTML = anySet
+        ? `<span class="cue-tag bgm">已配置</span>`
+        : `<span style="font-size:10.5px;color:var(--enza-ink-muted)">线性剧情无需填写</span>`;
+    };
+    syncBranchIndicators();
+
+    // Commit live on input with keepDom: true so moving directly from select -> nextLabel NEVER destroys DOM or drops focus/text!
+    branchDetails.addEventListener('input', ev => {
+      const k = ev.target.dataset.ex;
+      if (!k) return;
+      const val = ev.target.value.trim();
+      const labelMap = { select: '选项按钮文字', nextLabel: '跳转目标', label: '本行锚点名' };
+      ctx.patchSelectedRow({ [k]: val || undefined }, `设置${labelMap[k] || k}`, { keepDom: true, coalesceKey: `branch:${k}:${row.uid}` });
+      syncBranchIndicators();
+    });
+    frameGroup.appendChild(branchDetails);
     sideBody.appendChild(frameGroup);
 
     // Group 4: Raw JSON toggle
@@ -1191,7 +1496,7 @@ export function createScriptPane(ctx) {
     rawDetails.innerHTML = `
       <summary class="enza-capsule-tag" style="cursor:pointer">原始事件行 JSON</summary>
       <div class="field" style="margin-top:8px">
-        <textarea rows="6" style="font-family:Consolas,monospace;font-size:11.5px">${escapeHtml(JSON.stringify(editable, null, 2))}</textarea>
+        <textarea data-raw-json="true" rows="6" style="font-family:Consolas,monospace;font-size:11.5px">${escapeHtml(JSON.stringify(editable, null, 2))}</textarea>
         <button type="button" class="enza-btn compact" style="align-self:flex-end;margin-top:4px">应用 JSON</button>
       </div>
     `;
@@ -1322,11 +1627,21 @@ export function createScriptPane(ctx) {
     }
   }
 
+  function syncRawJsonPreview() {
+    const rawTa = sideBody.querySelector('textarea[data-raw-json="true"]');
+    if (!rawTa || document.activeElement === rawTa) return;
+    const row = ctx.getSelectedRow();
+    if (!row) return;
+    const { uid, ...editable } = row;
+    rawTa.value = JSON.stringify(editable, null, 2);
+  }
+
   return {
     render: ({ scrollToSelected = false, keepDom = false, updateRibbon = false } = {}) => {
       renderDialogueRibbon({ force: !keepDom || updateRibbon });
       renderFilmstrip({ scrollToSelected, keepDom });
       if (!keepDom || (updateRibbon && !sideBody.contains(document.activeElement))) renderSideDock();
+      else syncRawJsonPreview();
     },
     renderActs,
     flushPendingTiming: () => { if (activeCommitTiming) activeCommitTiming(); },

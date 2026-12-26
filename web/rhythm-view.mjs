@@ -97,52 +97,69 @@ export function createRhythmView(ctx) {
         seenDialogueInSeg = false;
       }
 
-      if (row.bg || row.se || row.charLabel) {
+      if (row.bg || row.se || row.charLabel || row.effectTarget?.type === 'rect') {
         const parts = [];
         if (row.bg) {
-          const bgName = row.bg === 'off' ? '黑屏' : (ctx.resolveAssetLabel?.('bg', row.bg) || row.bg);
-          parts.push(`景:${bgName.slice(0, 8)}`);
+          const bgName = row.bg === 'off' ? '切黑屏' : (ctx.resolveAssetLabel?.('bg', row.bg) || row.bg);
+          parts.push(`背景：${bgName}`);
         }
         if (row.se) {
           const seName = project.media?.se?.[row.se]?.title || ctx.resolveAssetLabel?.('se', row.se) || row.se;
-          parts.push(`音:${seName.slice(0, 8)}`);
+          parts.push(`音效：${seName}`);
         }
         if (row.charLabel) {
           const castHit = (project.cast || []).find(c => c.charLabel === row.charLabel);
           const disp = castHit?.speaker || row.charLabel;
           const isExit = row.charEffect?.type === 'to' && row.charEffect.alpha === 0;
-          parts.push(`${disp}${isExit ? '退' : ''}`);
+          parts.push(`${disp}${isExit ? ' 退场' : ''}`);
         }
-        cueMarkers.push({ uid: entry.uid, flatIndex: entry.flatIndex, timeMs: cursorMs, label: parts.join(' ') });
+        if (row.effectTarget?.type === 'rect') {
+          const hex = String(row.effectTarget.color || '000000').replace(/^#/, '').toLowerCase();
+          const a = row.effectValue?.alpha ?? row.effectTarget.alpha ?? 1;
+          parts.push(hex === 'ffffff' ? (a <= 0 ? '白闪转场' : '白幕') : (a <= 0 ? '黑幕渐出' : '黑幕渐入'));
+        }
+        cueMarkers.push({ uid: entry.uid, flatIndex: entry.flatIndex, timeMs: cursorMs, label: parts.join(' · ') });
       }
 
       let durMs = 0;
+      let actualDurMs = 0;
       let driftMs = 0;
+      const voiceDur = row.voice ? (project.media?.voice?.[row.voice]?.durationMs || 0) : 0;
       if (dialogue(row)) {
         if (typeof studio.slotMs === 'number' && studio.slotMs > 0) {
           const effAuto = typeof row.autoWaitTime === 'number' ? row.autoWaitTime : Math.max(1, studio.slotMs - baseWait);
           durMs = baseWait + effAuto;
+          actualDurMs = durMs;
           if (activeBgmSeg && typeof studio.sourceStartMs === 'number') {
             driftMs = segTime - Math.round(studio.sourceStartMs);
             maxDriftMs = Math.max(maxDriftMs, Math.abs(driftMs));
           }
           segTime += durMs;
           seenDialogueInSeg = true;
+        } else if (voiceDur > 0) {
+          const postWait = typeof row.autoWaitTime === 'number' ? Math.max(0, row.autoWaitTime) : 400;
+          durMs = voiceDur + postWait;
+          actualDurMs = durMs;
         } else if (typeof row.autoWaitTime === 'number' && row.autoWaitTime > 0) {
           durMs = baseWait + row.autoWaitTime;
-        } else if (row.voice && project.media?.voice?.[row.voice]?.durationMs) {
-          durMs = project.media.voice[row.voice].durationMs + 400;
+          actualDurMs = durMs;
         } else {
           durMs = 2400;
+          actualDurMs = durMs;
         }
       } else if (row.waitType === 'time' && typeof row.waitTime === 'number') {
-        durMs = Math.max(100, row.waitTime);
+        actualDurMs = Math.max(0, Math.round(row.waitTime));
+        durMs = Math.max(100, actualDurMs);
         if (activeBgmSeg && !seenDialogueInSeg) segTime += Math.round(row.waitTime);
+      } else if (row.effectTarget?.type === 'rect' && typeof row.effectValue?.time === 'number' && row.effectValue.time > 0) {
+        actualDurMs = Math.round(row.effectValue.time);
+        durMs = Math.max(100, actualDurMs);
       } else {
+        actualDurMs = 450;
         durMs = 450;
       }
 
-      rowBlocks.push({ entry, startMs: cursorMs, durMs, driftMs, isDialogue: dialogue(row) });
+      rowBlocks.push({ entry, startMs: cursorMs, durMs, actualDurMs, driftMs, isDialogue: dialogue(row) });
       cursorMs += durMs;
       if (activeBgmSeg) activeBgmSeg.endMs = Math.max(activeBgmSeg.endMs, cursorMs);
     }
@@ -212,19 +229,39 @@ export function createRhythmView(ctx) {
     `;
     header.addEventListener('click', ev => {
       const nudgeBtn = ev.target.closest('button[data-nudge]');
-      if (!nudgeBtn || !selectedRow) return;
+      if (!nudgeBtn) return;
+      const curProj = ctx.getProject();
+      const curRow = ctx.getSelectedRow();
+      if (!curProj || !curRow) return;
       const delta = Number(nudgeBtn.dataset.nudge);
-      const baseWait = project.settings?.viewerAutoBaseWaitMs ?? 800;
-      if (typeof selectedRow._studio?.slotMs === 'number') {
-        const nextSlot = Math.max(200, selectedRow._studio.slotMs + delta);
+      const baseWait = curProj.settings?.viewerAutoBaseWaitMs ?? 800;
+      if (typeof curRow._studio?.slotMs === 'number') {
+        const nextSlot = Math.max(200, curRow._studio.slotMs + delta);
         ctx.patchSelectedRow({
-          _studio: { ...selectedRow._studio, slotMs: nextSlot },
+          _studio: { ...curRow._studio, slotMs: nextSlot },
           autoWaitTime: Math.max(1, nextSlot - baseWait),
         }, `微调槽位 ${delta > 0 ? '+' : ''}${delta}ms`);
-      } else if (selectedRow.waitType === 'time') {
-        ctx.patchSelectedRow({ waitType: 'time', waitTime: Math.max(100, (selectedRow.waitTime || 500) + delta) }, '微调停顿');
+      } else if (dialogue(curRow)) {
+        const hasVoice = Boolean(curRow.voice && curProj.media?.voice?.[curRow.voice]?.durationMs);
+        const curWait = typeof curRow.autoWaitTime === 'number'
+          ? curRow.autoWaitTime
+          : (hasVoice ? 400 : Math.max(400, 2400 - baseWait));
+        const nextWait = Math.max(hasVoice ? 0 : 100, curWait + delta);
+        ctx.patchSelectedRow({
+          autoWaitTime: nextWait,
+          ...(curRow.waitType === 'time' ? { waitType: undefined, waitTime: undefined } : {}),
+        }, `微调句末等待 ${delta > 0 ? '+' : ''}${delta}ms`);
       } else {
-        ctx.patchSelectedRow({ autoWaitTime: Math.max(100, (selectedRow.autoWaitTime || 1200) + delta) }, '微调 AUTO 等待');
+        const defaultWait = (curRow.effectTarget?.type === 'rect' && typeof curRow.effectValue?.time === 'number' && curRow.effectValue.time > 0)
+          ? Math.round(curRow.effectValue.time)
+          : 450;
+        const curWait = curRow.waitType === 'time' && typeof curRow.waitTime === 'number' ? Math.max(0, Math.round(curRow.waitTime)) : defaultWait;
+        const nextWait = Math.max(0, curWait + delta);
+        if (nextWait === curWait) {
+          ctx.toast('已是最小停顿时长 (0 ms)');
+          return;
+        }
+        ctx.patchSelectedRow({ waitType: 'time', waitTime: nextWait }, `微调停顿 ${delta > 0 ? '+' : ''}${delta}ms`);
       }
     });
     header.querySelector('select').addEventListener('change', ev => {
@@ -304,14 +341,16 @@ export function createRhythmView(ctx) {
       const meta = resolveSpeakerMeta(row.speaker, project.cast || []);
       const leftPx = (blk.startMs / 1000) * pxPerSec;
       const rawW = (blk.durMs / 1000) * pxPerSec - 2;
-      const nextSpanPx = nextBlk ? Math.max(3, ((nextBlk.startMs - blk.startMs) / 1000) * pxPerSec - 1) : Infinity;
-      const finalW = Math.min(Math.max(8, Math.min(Math.max(26, rawW), nextSpanPx)), nextSpanPx);
+      const exactSpanPx = nextBlk ? ((nextBlk.startMs - blk.startMs) / 1000) * pxPerSec : Infinity;
+      const nextSpanPx = nextBlk ? Math.max(2, exactSpanPx - (exactSpanPx > 5 ? 1 : 0.25)) : Infinity;
+      const finalW = Math.min(Math.max(2, Math.min(Math.max(26, rawW), nextSpanPx)), nextSpanPx);
       const el = document.createElement('button');
       el.type = 'button';
       el.className = 'rhythm-block';
       el.dataset.uid = blk.entry.uid;
       el.dataset.flatIndex = String(blk.entry.flatIndex);
       el.dataset.lane = 'dlg';
+      if (finalW < 6) el.dataset.hairline = 'true';
       if (finalW < 18) el.dataset.micro = 'true';
       else if (finalW < 38) el.dataset.compact = 'true';
       el.style.setProperty('--idol-color', meta.color);
@@ -326,13 +365,15 @@ export function createRhythmView(ctx) {
         playingBlock = el;
       }
       if (Math.abs(blk.driftMs) > 5) el.dataset.drift = 'true';
+      const dispMs = blk.actualDurMs ?? blk.durMs;
       const title = finalW < 38
         ? `#${blk.entry.flatIndex + 1}`
         : (blk.isDialogue
-          ? `${blk.entry.flatIndex + 1}. ${japanese(row).slice(0, 18)}`
-          : `${blk.entry.flatIndex + 1}. ${row.waitTime ? `停${row.waitTime}ms` : '演出'}`);
-      const sub = blk.driftMs ? `${blk.durMs}ms (${blk.driftMs > 0 ? '+' : ''}${blk.driftMs}ms)` : `${blk.durMs}ms`;
-      el.title = `#${blk.entry.flatIndex + 1} ${row.speaker || ''} ${japanese(row)}\n开始 ${formatMs(blk.startMs)} · 时长 ${blk.durMs}ms`;
+          ? (finalW < 64 ? `#${blk.entry.flatIndex + 1} ${japanese(row).slice(0, 12)}` : `${blk.entry.flatIndex + 1}. ${japanese(row).slice(0, 48)}`)
+          : `#${blk.entry.flatIndex + 1} ${row.waitType === 'time' ? '停顿' : '演出'}`);
+      const shortDur = finalW < 46 && !blk.driftMs ? formatMs(dispMs) : `${dispMs}ms`;
+      const sub = blk.driftMs ? `${dispMs}ms (${blk.driftMs > 0 ? '+' : ''}${blk.driftMs}ms)` : shortDur;
+      el.title = `#${blk.entry.flatIndex + 1} ${row.speaker || ''} ${japanese(row)}\n开始 ${formatMs(blk.startMs)} · 时长 ${dispMs}ms`;
       el.innerHTML = `<span class="rhythm-block-title">${escapeHtml(title)}</span><span class="rhythm-block-sub">${escapeHtml(sub)}</span>`;
       el.addEventListener('click', () => ctx.selectRowByUid(blk.entry.uid, { scroll: true }));
       rowLane.appendChild(el);
@@ -361,10 +402,10 @@ export function createRhythmView(ctx) {
     const subRows = [[], []];
     const rowRightEnd = [-999, -999];
     for (const mk of mergedCues) {
-      const estW = Math.min(124, Math.max(40, mk.label.length * 10 + 16));
+      const estW = Math.min(340, Math.max(48, mk.label.length * 10.5 + 18));
       let slot = 0;
-      if (mk.leftPx < rowRightEnd[0] + 4) {
-        slot = mk.leftPx >= rowRightEnd[1] + 4 ? 1 : (rowRightEnd[0] <= rowRightEnd[1] ? 0 : 1);
+      if (mk.leftPx < rowRightEnd[0] + 6) {
+        slot = mk.leftPx >= rowRightEnd[1] + 6 ? 1 : (rowRightEnd[0] <= rowRightEnd[1] ? 0 : 1);
       }
       rowRightEnd[slot] = Math.max(rowRightEnd[slot], mk.leftPx + estW);
       subRows[slot].push(mk);
@@ -374,7 +415,8 @@ export function createRhythmView(ctx) {
       for (let j = 0; j < items.length; j += 1) {
         const mk = items[j];
         const nextMk = items[j + 1];
-        const availPx = nextMk ? Math.floor(nextMk.leftPx - mk.leftPx - 4) : 124;
+        const openTail = Math.max(120, Math.floor(totalPx - mk.leftPx - 12));
+        const availPx = nextMk ? Math.floor(nextMk.leftPx - mk.leftPx - 6) : openTail;
         const isDot = availPx < 24;
         const el = document.createElement('button');
         el.type = 'button';
@@ -385,7 +427,7 @@ export function createRhythmView(ctx) {
         el.dataset.row = String(slot);
         if (isDot) el.dataset.dot = 'true';
         el.style.left = `${mk.leftPx}px`;
-        if (!isDot) el.style.maxWidth = `${Math.min(124, availPx)}px`;
+        if (!isDot) el.style.maxWidth = `${Math.min(360, availPx)}px`;
         el.title = `#${mk.flatIndices.map(n => n + 1).join(',#')} ${mk.label} (${formatMs(mk.timeMs)})`;
         if (mk.uids.includes(selectedUid)) el.dataset.selected = 'true';
         if (playingFlat != null && mk.flatIndices.includes(playingFlat)) el.dataset.playing = 'true';
@@ -414,8 +456,7 @@ export function createRhythmView(ctx) {
     const startMs = lastActStarts.get(actId);
     if (!scrollEl || startMs == null) return;
     const nextLeft = Math.max(0, Math.round((startMs / 1000) * pxPerSec) - 24);
-    if (typeof scrollEl.scrollTo === 'function') scrollEl.scrollTo({ left: nextLeft, behavior: 'smooth' });
-    else scrollEl.scrollLeft = nextLeft;
+    scrollEl.scrollLeft = nextLeft;
     lastScrollLeft = nextLeft;
   }
 

@@ -14,6 +14,16 @@ class EffectLayer {
     control(label, target, value, effectSpeed = 1) {
         if (!label || !value) return Promise.resolve();
 
+        if (target && this._effectMap.has(label)) {
+            const prev = this._effectMap.get(label);
+            if (typeof gsap !== 'undefined') {
+                gsap.killTweensOf(prev);
+                if (prev.scale) gsap.killTweensOf(prev.scale);
+            }
+            if (prev.parent) prev.parent.removeChild(prev);
+            this._effectMap.delete(label);
+        }
+
         if (!this._effectMap.has(label)) {
             if (!target) return Promise.resolve();
             const effect = this._createTarget(target);
@@ -125,7 +135,11 @@ class EffectLayer {
     }
 
     _parseColor(color) {
-        return color != null ? parseInt(String(color), 16) : 0x000000;
+        if (color == null) return 0x000000;
+        if (typeof color === 'number' && Number.isFinite(color)) return color;
+        const hex = String(color).trim().replace(/^#/, '').replace(/^0x/i, '');
+        const parsed = parseInt(hex, 16);
+        return Number.isFinite(parsed) ? parsed : 0x000000;
     }
 
     // GSAP v3 takes ease as a string. TweenMax accepts the global Ease objects.

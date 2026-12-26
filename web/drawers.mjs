@@ -34,8 +34,67 @@ export function createDrawers(ctx) {
   const dialogBody = document.getElementById('dialog-body');
   const btnDialogClose = document.getElementById('btn-dialog-close');
 
+  const confirmDialogEl = document.getElementById('confirm-dialog');
+  const confirmTagEl = document.getElementById('confirm-tag');
+  const confirmTitleEl = document.getElementById('confirm-title');
+  const confirmMsgEl = document.getElementById('confirm-message');
+  const confirmDetailEl = document.getElementById('confirm-detail');
+  const btnConfirmClose = document.getElementById('btn-confirm-close');
+  const btnConfirmCancel = document.getElementById('btn-confirm-cancel');
+  const btnConfirmOk = document.getElementById('btn-confirm-ok');
+
   let lastTriggerEl = null;
   let activeObserver = null;
+  let pendingConfirmResolve = null;
+
+  function settleConfirm(answer) {
+    if (confirmDialogEl?.open) confirmDialogEl.close();
+    const resolve = pendingConfirmResolve;
+    pendingConfirmResolve = null;
+    if (resolve) resolve(Boolean(answer));
+  }
+
+  function openConfirmDialog({
+    tag = '操作确认',
+    title = '确认操作',
+    message = '',
+    detail = '',
+    confirmText = '确定',
+    cancelText = '取消',
+    danger = false,
+  } = {}) {
+    if (!confirmDialogEl) return Promise.resolve(true);
+    if (pendingConfirmResolve) settleConfirm(false);
+    confirmTagEl.textContent = tag;
+    confirmTitleEl.textContent = title;
+    confirmMsgEl.textContent = message;
+    if (detail) {
+      confirmDetailEl.textContent = detail;
+      confirmDetailEl.hidden = false;
+    } else {
+      confirmDetailEl.textContent = '';
+      confirmDetailEl.hidden = true;
+    }
+    btnConfirmOk.textContent = confirmText;
+    btnConfirmCancel.textContent = cancelText;
+    btnConfirmOk.className = danger ? 'enza-btn-pink confirm-danger' : 'enza-btn-pink';
+    return new Promise(resolve => {
+      pendingConfirmResolve = resolve;
+      if (!confirmDialogEl.open) confirmDialogEl.showModal();
+      btnConfirmOk.focus();
+    });
+  }
+
+  btnConfirmClose?.addEventListener('click', () => settleConfirm(false));
+  btnConfirmCancel?.addEventListener('click', () => settleConfirm(false));
+  btnConfirmOk?.addEventListener('click', () => settleConfirm(true));
+  confirmDialogEl?.addEventListener('cancel', ev => {
+    ev.preventDefault();
+    settleConfirm(false);
+  });
+  confirmDialogEl?.addEventListener('click', ev => {
+    if (ev.target === confirmDialogEl) settleConfirm(false);
+  });
 
   function disconnectObserver() {
     if (activeObserver) {
@@ -606,18 +665,22 @@ export function createDrawers(ctx) {
     await loadPage(true);
   }
 
-  // ── 3. Spine Character & Outfit Picker (Real Dynamic Groups + Single Atomic Undo) ──
+  // ── 3. Spine Character & Outfit Picker (283 Units + Idols + Outfit Groups + Single Atomic Undo) ──
   async function openSpinePicker() {
-    openDrawer('Spine 立绘', '选择角色立绘与服装', '选择后将单步写入本行并登记角色，常规立绘优先于 Q 版排序');
+    openDrawer('Spine 立绘', '选择角色立绘与服装', '先按组合或偶像筛选，再挑选服装分组；常规立绘优先于 Q 版排序');
     const project = ctx.getProject();
     const PAGE_SIZE = 50;
     let query = '';
     let category = 'all';
+    let unit = 'all';
+    let character = 'all';
     let offset = 0;
     let total = 0;
     let loading = false;
     let reqSeq = 0;
-    let groupsPopulated = false;
+    let metaPopulated = false;
+    let allUnitMeta = [];
+    let allIdolMeta = [];
 
     if (project?.cast?.length) {
       const castSection = document.createElement('div');
@@ -651,9 +714,17 @@ export function createDrawers(ctx) {
     controls.innerHTML = `
       <input type="search" placeholder="搜索偶像或服装，例如：真乃、にちか、叶月、社长、私服…">
       <select aria-label="服装分组">
-        <option value="all">全部立绘</option>
+        <option value="all">全部服装分组</option>
       </select>
     `;
+    const unitBar = document.createElement('div');
+    unitBar.className = 'picker-chips';
+    unitBar.setAttribute('aria-label', '按 283 组合筛选');
+
+    const idolBar = document.createElement('div');
+    idolBar.className = 'picker-chips spine-idol-chips';
+    idolBar.setAttribute('aria-label', '按偶像筛选');
+
     const list = document.createElement('div');
     list.className = 'asset-list';
     const info = document.createElement('div');
@@ -661,11 +732,74 @@ export function createDrawers(ctx) {
     info.textContent = '正在加载 Spine 立绘库…';
     const sentinel = document.createElement('div');
     sentinel.className = 'load-more-sentinel';
-    drawerBody.append(controls, info, list, sentinel);
+    drawerBody.append(controls, unitBar, idolBar, info, list, sentinel);
 
     const searchInput = controls.querySelector('input');
     const catSel = controls.querySelector('select');
     searchInput.focus();
+
+    const renderUnitChips = totalAll => {
+      unitBar.innerHTML = '';
+      const unitOpts = [
+        { id: 'all', label: '全部组合', shortLabel: '全部组合', count: totalAll },
+        ...allUnitMeta,
+      ];
+      for (const u of unitOpts) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'picker-chip';
+        b.setAttribute('aria-pressed', String(unit === u.id));
+        b.title = u.label;
+        b.innerHTML = `<span>${escapeHtml(u.shortLabel || u.label)}</span><span class="chip-cnt">${u.count}</span>`;
+        b.addEventListener('click', () => {
+          unit = u.id;
+          // Clicking "全部组合" resets the idol filter too; switching to another unit clears non-member idol selection
+          if (unit === 'all') {
+            character = 'all';
+          } else if (character !== 'all') {
+            const hit = allIdolMeta.find(i => i.id === character);
+            if (!hit || hit.unitId !== unit) character = 'all';
+          }
+          renderUnitChips(totalAll);
+          renderIdolChips();
+          loadPage(true);
+        });
+        unitBar.appendChild(b);
+      }
+    };
+
+    const renderIdolChips = () => {
+      idolBar.innerHTML = '';
+      const scoped = unit === 'all' ? allIdolMeta : allIdolMeta.filter(i => i.unitId === unit);
+      if (!scoped.length) return;
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'picker-chip';
+      allBtn.setAttribute('aria-pressed', String(character === 'all'));
+      allBtn.textContent = unit === 'all' ? '全部角色' : '本组合全员';
+      allBtn.addEventListener('click', () => {
+        character = 'all';
+        renderIdolChips();
+        loadPage(true);
+      });
+      idolBar.appendChild(allBtn);
+
+      for (const idol of scoped) {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'picker-chip';
+        b.setAttribute('aria-pressed', String(character === idol.id));
+        const dotColor = IDOL_COLORS[idol.id]
+          || (idol.id === 'hazuki' ? IDOL_COLORS['901'] : (idol.id === 'ceo' ? IDOL_COLORS['902'] : '#8f8699'));
+        b.innerHTML = `<span class="chip-dot" style="background:${dotColor}"></span><span>${escapeHtml(idol.name)}</span><span class="chip-cnt">${idol.count}</span>`;
+        b.addEventListener('click', () => {
+          character = character === idol.id ? 'all' : idol.id;
+          renderIdolChips();
+          loadPage(true);
+        });
+        idolBar.appendChild(b);
+      }
+    };
 
     const updateSentinel = () => {
       sentinel.innerHTML = '';
@@ -697,18 +831,31 @@ export function createDrawers(ctx) {
       loading = true;
       updateSentinel();
       try {
-        const res = await api.searchAssets({ type: 'spine', query, category, limit: PAGE_SIZE, offset });
+        const res = await api.searchAssets({ type: 'spine', query, category, unit, character, limit: PAGE_SIZE, offset });
         if (mySeq !== reqSeq) return;
-        if (!groupsPopulated && Array.isArray(res.groupMeta) && res.groupMeta.length) {
-          groupsPopulated = true;
-          catSel.innerHTML = `<option value="all">全部立绘 (${res.totalAll || res.total})</option>` +
-            res.groupMeta.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.label)} (${g.count})</option>`).join('');
-          if ([...catSel.options].some(o => o.value === category)) catSel.value = category;
+        if (reset && Array.isArray(res.groupMeta)) {
+          const groupTotal = res.scopedTotal ?? res.totalAll ?? res.total;
+          const opts = [`<option value="all">全部服装分组 (${groupTotal})</option>`];
+          for (const g of res.groupMeta) {
+            opts.push(`<option value="${escapeHtml(g.id)}">${escapeHtml(g.label)} (${g.count})</option>`);
+          }
+          if (category !== 'all' && !res.groupMeta.some(g => g.id === category)) {
+            opts.push(`<option value="${escapeHtml(category)}">${escapeHtml(category)} (0)</option>`);
+          }
+          catSel.innerHTML = opts.join('');
+          catSel.value = category;
+        }
+        if (!metaPopulated) {
+          metaPopulated = true;
+          allUnitMeta = Array.isArray(res.unitMeta) ? res.unitMeta : [];
+          allIdolMeta = Array.isArray(res.idolMeta) ? res.idolMeta : [];
+          if (allUnitMeta.length) renderUnitChips(res.totalAll || res.total);
+          if (allIdolMeta.length) renderIdolChips();
         }
         total = res.total;
         offset += res.items.length;
         if (reset && !res.items.length) {
-          list.innerHTML = `<div class="empty-hint">未找到匹配的 Spine 立绘，试试切换分组或缩短关键词。</div>`;
+          list.innerHTML = `<div class="empty-hint">未找到匹配的 Spine 立绘，试试切换偶像/分组或缩短关键词。</div>`;
           return;
         }
         const curRow = ctx.getSelectedRow();
@@ -1596,9 +1743,16 @@ export function createDrawers(ctx) {
         `;
         item.querySelector('button').addEventListener('click', async () => {
           if (ctx.isDirty()) {
-            if (!ctx.confirmDiscardUnsaved(`恢复到版本 v${snap.revision}`)) return;
-          } else if (!window.confirm(`确定要恢复到版本 v${snap.revision}（${reasonLabel}）吗？恢复前会自动为当前状态留档。`)) {
-            return;
+            if (!(await ctx.confirmDiscardUnsaved(`恢复到版本 v${snap.revision}`))) return;
+          } else {
+            const ok = await openConfirmDialog({
+              tag: '快照回滚',
+              title: `恢复到版本 v${snap.revision}？`,
+              message: `即将恢复到「v${snap.revision} · ${reasonLabel}」。`,
+              detail: '恢复前系统会自动为当前版本留档，随时可以切回。',
+              confirmText: '确认恢复',
+            });
+            if (!ok) return;
           }
           try {
             const restored = await api.restoreSnapshot(project.id, snap.snapshotId);
@@ -1634,7 +1788,7 @@ export function createDrawers(ctx) {
     scpackCard.querySelector('#btn-do-scpack').addEventListener('click', async () => {
       const dir = scpackInp.value.trim();
       if (!dir) return ctx.toast('请输入 .scpack 目录路径', 'error');
-      if (!ctx.confirmDiscardUnsaved('导入新的 .scpack 工程')) return;
+      if (!(await ctx.confirmDiscardUnsaved('导入新的 .scpack 工程'))) return;
       const btn = scpackCard.querySelector('#btn-do-scpack');
       btn.disabled = true;
       btn.textContent = '导入转码中…';
@@ -1669,7 +1823,7 @@ export function createDrawers(ctx) {
       const file = ev.target.files?.[0];
       if (!file) return;
       jsonCard.querySelector('[data-json-name]').textContent = file.name;
-      if (!ctx.confirmDiscardUnsaved('导入剧情 JSON')) { ev.target.value = ''; return; }
+      if (!(await ctx.confirmDiscardUnsaved('导入剧情 JSON'))) { ev.target.value = ''; return; }
       try {
         const scenario = JSON.parse(await file.text());
         const title = file.name.replace(/\.json$/i, '');
@@ -1694,7 +1848,7 @@ export function createDrawers(ctx) {
     `;
     newCard.querySelector('#btn-do-new').addEventListener('click', async () => {
       const title = newCard.querySelector('#inp-new-title').value.trim() || '未命名作品';
-      if (!ctx.confirmDiscardUnsaved(`新建空白工程《${title}》`)) return;
+      if (!(await ctx.confirmDiscardUnsaved(`新建空白工程《${title}》`))) return;
       try {
         const res = await api.createProject({ title });
         await ctx.refreshProjectList();
@@ -1827,8 +1981,9 @@ export function createDrawers(ctx) {
     openSnapshotsDrawer,
     openImportDialog,
     openBatchVoiceDialog,
-    closeAll: () => { closeDrawer(); closeDialog(); },
-    isAnyOpen: () => !drawer.hidden || dialog.open,
+    openConfirmDialog,
+    closeAll: () => { settleConfirm(false); closeDrawer(); closeDialog(); },
+    isAnyOpen: () => !drawer.hidden || dialog.open || Boolean(confirmDialogEl?.open),
   };
 }
 

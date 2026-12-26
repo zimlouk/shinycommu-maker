@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStudioRuntime } from '../core/runtime.mjs';
-import { expandAssetMounts, resolveMountedAssetFile } from '../core/asset-catalog.mjs';
+import { AssetCatalog, expandAssetMounts, resolveMountedAssetFile } from '../core/asset-catalog.mjs';
 import { ConflictError } from '../core/project-store.mjs';
 import { applyMutations, computeStageStateAt, flattenRows, stripCnNewlines } from '../core/scenario-model.mjs';
 import { createProject, importScenario, upgradeProject, viewerRows } from '../core/schema.mjs';
@@ -372,7 +372,36 @@ test('Flexible asset mounts auto-discover nested roots (downloads/assets) and re
     assert.ok(seFile?.endsWith('door_open.wav'));
     const spineFile = await resolveMountedAssetFile(rt.mounts, 'spine/characters/stand/001/data.json');
     assert.ok(spineFile?.endsWith(path.join('characters', 'stand', '001', 'data.json')));
+
+    // Spine unit + idol categorization works even without idol_outfits.json (isolated AssetCatalog)
+    const isolatedCatalog = new AssetCatalog({ mounts: expanded });
+    const spineAll = await isolatedCatalog.search({ type: 'spine', limit: 20 });
+    assert.ok(spineAll.unitMeta.some(u => u.id === 'illumination'), 'unitMeta must include illumination STARS');
+    assert.ok(spineAll.idolMeta.some(i => i.id === '001'), 'idolMeta must include Mano (001)');
+    const onlyShhis = await isolatedCatalog.search({ type: 'spine', unit: 'shhis', limit: 20 });
+    assert.equal(onlyShhis.total, 0);
+    const onlyIllum = await isolatedCatalog.search({ type: 'spine', unit: 'illumination', character: '001', limit: 20 });
+    assert.equal(onlyIllum.total, 1);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('computeStageStateAt tracks black/white curtains and clears curtain on alpha=0 fade-out', () => {
+  const proj = createProject({
+    id: 'curtain_demo',
+    title: '幕布状态测试',
+    rows: [
+      { bg: '00001' },
+      { effectLabel: 'curtain', effectTarget: { type: 'rect', color: '#000000', alpha: 0 }, effectValue: { type: 'to', alpha: 1, time: 500 } },
+      { effectLabel: 'curtain', effectValue: { type: 'to', alpha: 0, time: 500 } },
+    ],
+  });
+  const s1 = computeStageStateAt(proj, 1);
+  assert.equal(s1.curtains.length, 1);
+  assert.equal(s1.curtains[0].color, '000000');
+  assert.equal(s1.curtains[0].alpha, 1);
+
+  const s2 = computeStageStateAt(proj, 2);
+  assert.equal(s2.curtains.length, 0);
 });

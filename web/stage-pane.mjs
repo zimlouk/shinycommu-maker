@@ -54,6 +54,7 @@ export function createStagePane(ctx) {
   let draggingCharLabel = null;
   const overlayBoxes = new Map();
   let pendingSnapshot = null;
+  let lastSnapshot = null;
   let scrubTimer = null;
   const bgLabelCache = new Map();
   const bgmLabelCache = new Map();
@@ -97,7 +98,9 @@ export function createStagePane(ctx) {
       if (!project) return;
       const flatIndex = ctx.getSelectedFlatIndex();
       const snapshot = computeStageStateAt(project, flatIndex);
+      lastSnapshot = snapshot;
       renderEvidence(snapshot, project);
+      renderOverlay();
       if (!bridgeReady) {
         pendingSnapshot = snapshot;
         return;
@@ -177,7 +180,8 @@ export function createStagePane(ctx) {
   }
 
   function renderOverlay() {
-    if (playing || optHideUi || !stageCharacters.length) {
+    const coveredByCurtain = (lastSnapshot?.curtains || []).some(c => (c.alpha ?? 1) >= 0.85);
+    if (playing || optHideUi || coveredByCurtain || !stageCharacters.length) {
       if (!draggingCharLabel) {
         overlay.innerHTML = '';
         overlayBoxes.clear();
@@ -307,22 +311,41 @@ export function createStagePane(ctx) {
   function renderEvidence(snapshot, project) {
     evidenceEl.innerHTML = '';
 
-    // 1. Current BG pill
+    // 1. Current BG pill (reflects active opaque black/white curtain clearly)
     const bgBtn = document.createElement('button');
     bgBtn.type = 'button';
     bgBtn.className = 'evidence-pill';
     bgBtn.dataset.pill = 'bg';
-    bgBtn.title = '点击打开背景库切换场景';
     const bgId = snapshot.bg;
-    if (bgId) {
-      const img = document.createElement('img');
-      img.className = 'evidence-thumb';
-      img.src = bgThumbUrl(bgId);
-      img.alt = '';
-      bgBtn.appendChild(img);
+    const opaqueCurtain = (snapshot.curtains || []).find(c => (c.alpha ?? 1) >= 0.85);
+    const baseBgLabel = bgId ? (bgLabelCache.get(bgId) || bgId) : '未设背景';
+    if (opaqueCurtain) {
+      const hex = String(opaqueCurtain.color || '000000').replace(/^#/, '').toLowerCase();
+      const isWhite = hex === 'ffffff';
+      const sw = document.createElement('span');
+      sw.className = 'evidence-thumb evidence-swatch';
+      sw.style.background = `#${hex || '000000'}`;
+      bgBtn.appendChild(sw);
+      bgBtn.title = `当前舞台被${isWhite ? '白幕' : '黑幕'}遮罩（底层背景仍保留：${baseBgLabel}）；点击可切换背景`;
+      bgBtn.insertAdjacentHTML('beforeend', `<span class="evidence-k">背景</span><span class="evidence-v">${isWhite ? '白幕遮罩' : '黑幕遮罩'}</span>`);
+    } else if (!bgId && snapshot.bgOff) {
+      const sw = document.createElement('span');
+      sw.className = 'evidence-thumb evidence-swatch';
+      sw.style.background = '#000000';
+      bgBtn.appendChild(sw);
+      bgBtn.title = '当前背景已主动切为黑屏（bg: off）；点击可选择新背景';
+      bgBtn.insertAdjacentHTML('beforeend', `<span class="evidence-k">背景</span><span class="evidence-v">切黑屏</span>`);
+    } else {
+      bgBtn.title = '点击打开背景库切换场景';
+      if (bgId) {
+        const img = document.createElement('img');
+        img.className = 'evidence-thumb';
+        img.src = bgThumbUrl(bgId);
+        img.alt = '';
+        bgBtn.appendChild(img);
+      }
+      bgBtn.insertAdjacentHTML('beforeend', `<span class="evidence-k">背景</span><span class="evidence-v">${escapeHtml(baseBgLabel)}</span>`);
     }
-    const bgLabel = bgId ? (bgLabelCache.get(bgId) || bgId) : '未设背景';
-    bgBtn.insertAdjacentHTML('beforeend', `<span class="evidence-k">背景</span><span class="evidence-v">${escapeHtml(bgLabel)}</span>`);
     bgBtn.addEventListener('click', () => ctx.openPicker('bg'));
     evidenceEl.appendChild(bgBtn);
 

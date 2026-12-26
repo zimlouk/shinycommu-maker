@@ -181,6 +181,25 @@
     <div id="dialog-body" class="dialog-body"></div>
   </dialog>
 
+  <!-- Lightweight enza Confirmation Modal (replaces native browser confirm) -->
+  <dialog id="confirm-dialog" class="enza-dialog enza-confirm-dialog">
+    <header class="enza-drawer-header">
+      <div>
+        <span class="enza-capsule-tag" id="confirm-tag">操作确认</span>
+        <h2 id="confirm-title">确认操作</h2>
+      </div>
+      <button id="btn-confirm-close" class="enza-btn compact" type="button" aria-label="关闭">关闭 ✕</button>
+    </header>
+    <div class="confirm-dialog-body">
+      <p id="confirm-message" class="confirm-dialog-message"></p>
+      <p id="confirm-detail" class="confirm-dialog-detail" hidden></p>
+      <div class="confirm-dialog-actions">
+        <button id="btn-confirm-cancel" class="enza-btn" type="button">取消</button>
+        <button id="btn-confirm-ok" class="enza-btn-pink" type="button">确定</button>
+      </div>
+    </div>
+  </dialog>
+
   <div id="toast-region" class="toast-region" role="status" aria-live="polite"></div>
 </body>
 </html>

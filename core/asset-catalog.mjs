@@ -164,8 +164,46 @@ const SUB_CHARACTER_NAMES = {
   hazuki: '七草叶月',
   '091': '七草叶月',
   '901': '七草叶月',
+  '802': '天井努（社长）',
   '902': '天井努（社长）',
 };
+
+const IDOL_UNITS = [
+  { id: 'illumination', label: 'illumination STARS', shortLabel: 'イルミネ', members: ['001', '002', '003'] },
+  { id: 'lantica', label: "L'Antica", shortLabel: 'アンティーカ', members: ['004', '005', '006', '007', '008'] },
+  { id: 'hokago', label: '放課後クライマックスガールズ', shortLabel: '放クラ', members: ['009', '010', '011', '012', '013'] },
+  { id: 'alstroemeria', label: 'ALSTROEMERIA', shortLabel: 'アルスト', members: ['014', '015', '016'] },
+  { id: 'straylight', label: 'Straylight', shortLabel: 'ストレイ', members: ['017', '018', '019'] },
+  { id: 'noctchill', label: 'noctchill', shortLabel: 'ノクチル', members: ['020', '021', '022', '023'] },
+  { id: 'shhis', label: 'SHHis', shortLabel: 'シーズ', members: ['024', '025'] },
+  { id: 'cometik', label: 'CoMETIK', shortLabel: 'コメティック', members: ['026', '027', '028'] },
+  { id: 'staff', label: '283 事务所 / 配角', shortLabel: '事务所', members: ['hazuki', 'ceo', 'other_sub'] },
+];
+
+const UNIT_BY_IDOL_ID = new Map();
+for (const u of IDOL_UNITS) {
+  for (const m of u.members) UNIT_BY_IDOL_ID.set(m, u);
+}
+
+const IDOL_ORDER_INDEX = new Map();
+let _idolOrd = 0;
+for (const u of IDOL_UNITS) {
+  for (const m of u.members) IDOL_ORDER_INDEX.set(m, _idolOrd++);
+}
+
+function inferSpineIdolId(ch, outfit) {
+  const rawCharId = outfit?.idolCharId ? String(outfit.idolCharId) : '';
+  if (/^0(?:0[1-9]|1\d|2[0-8])$/.test(rawCharId)) return rawCharId;
+  if (/^(?:[1-9]|1\d|2[0-8])$/.test(rawCharId)) return rawCharId.padStart(3, '0');
+  const idStr = String(ch.id || '').toLowerCase();
+  if (idStr === '091' || idStr === '901' || idStr === 'hazuki' || rawCharId === '091' || rawCharId === '901') return 'hazuki';
+  if (idStr === 'ceo' || idStr === '802' || idStr === '902' || rawCharId === 'ceo' || rawCharId === '802' || rawCharId === '902') return 'ceo';
+  if (/^0(?:0[1-9]|1\d|2[0-8])$/.test(idStr)) return idStr;
+  // Standard Shiny Colors card/idol outfit ID: 1RRCCCXXXX or 2RRCCCXXXX (CCC = 001..028)
+  const cardMatch = /^[12]\d{2}(0(?:0[1-9]|1\d|2[0-8]))\d*$/.exec(idStr);
+  if (cardMatch) return cardMatch[1];
+  return 'other_sub';
+}
 
 const IDOL_CHAR_NAMES = {
   '001': '櫻木真乃', '002': '風野灯織', '003': '八宮めぐる',
@@ -697,9 +735,14 @@ export class AssetCatalog {
 
     const spineItems = [...charMap.values()].map(ch => {
       const outfit = outfitByKey.get(ch.key);
-      const fallbackName = SUB_CHARACTER_NAMES[ch.id] || ch.id;
+      const idolFilterId = inferSpineIdolId(ch, outfit);
+      const unitInfo = UNIT_BY_IDOL_ID.get(idolFilterId) || IDOL_UNITS[IDOL_UNITS.length - 1];
+      const canonicalIdolName = IDOL_CHAR_NAMES[idolFilterId]
+        || (idolFilterId === 'hazuki' ? '七草叶月' : (idolFilterId === 'ceo' ? '天井努（社长）' : null));
+      const fallbackName = canonicalIdolName || SUB_CHARACTER_NAMES[ch.id] || ch.id;
       const isCb = /^cb/i.test(ch.category || '');
-      const group = outfit?.group || (ch.type === 'sub_characters' ? 'sub' : (isCb ? 'cb' : 'other'));
+      const group = outfit?.group || (ch.type === 'sub_characters' || unitInfo.id === 'staff' ? 'sub' : (isCb ? 'cb' : 'other'));
+      const aliases = IDOL_CHAR_ALIASES[idolFilterId] || [];
       return {
         key: ch.key,
         type: ch.type,
@@ -707,7 +750,12 @@ export class AssetCatalog {
         id: ch.id,
         charKey: outfit?.charKey || (ch.type === 'sub_characters' ? ch.id : null),
         idolName: outfit?.idolName || fallbackName,
-        idolCharId: outfit?.idolCharId || (ch.type === 'sub_characters' ? ch.id : null),
+        idolCanonicalName: canonicalIdolName || outfit?.idolName || fallbackName,
+        idolCharId: outfit?.idolCharId || (idolFilterId !== 'other_sub' ? idolFilterId : (ch.type === 'sub_characters' ? ch.id : null)),
+        idolFilterId,
+        unitId: unitInfo.id,
+        unitLabel: unitInfo.label,
+        aliases,
         group,
         groupLabel: SPINE_GROUP_LABELS[group] || group,
         isCb,
@@ -738,6 +786,36 @@ export class AssetCatalog {
         return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || b[1] - a[1];
       })
       .map(([id, count]) => ({ id, label: SPINE_GROUP_LABELS[id] || id, count }));
+
+    const spineUnitCounts = countBy(spineItems, i => i.unitId);
+    const spineUnitMeta = IDOL_UNITS
+      .filter(u => spineUnitCounts.has(u.id))
+      .map(u => ({ id: u.id, label: u.label, shortLabel: u.shortLabel, count: spineUnitCounts.get(u.id) }));
+
+    const spineIdolMap = new Map();
+    for (const item of spineItems) {
+      const id = item.idolFilterId;
+      const cur = spineIdolMap.get(id);
+      if (cur) {
+        cur.count += 1;
+      } else {
+        const dispName = id === 'other_sub'
+          ? '其他配角 / 路人'
+          : (IDOL_CHAR_NAMES[id] || (id === 'hazuki' ? '七草叶月' : (id === 'ceo' ? '天井努（社长）' : item.idolName)));
+        spineIdolMap.set(id, {
+          id,
+          name: dispName,
+          unitId: item.unitId,
+          unitLabel: item.unitLabel,
+          count: 1,
+        });
+      }
+    }
+    const spineIdolMeta = [...spineIdolMap.values()].sort((a, b) => {
+      const ia = IDOL_ORDER_INDEX.has(a.id) ? IDOL_ORDER_INDEX.get(a.id) : 999;
+      const ib = IDOL_ORDER_INDEX.has(b.id) ? IDOL_ORDER_INDEX.get(b.id) : 999;
+      return ia - ib || b.count - a.count;
+    });
     const bgCatCounts = countBy(bgItems, i => i.category);
     const bgCategoryMeta = [...bgCatCounts.entries()]
       .sort((a, b) => {
@@ -846,7 +924,7 @@ export class AssetCatalog {
       stillIds, stillSet,
       textFrameIds, textFrameSet, textFrameItems,
       speakerIcons: { characters: charIcons, sub_characters: subIcons },
-      charMap, spineItems, spineGroupMeta, idolList,
+      charMap, spineItems, spineGroupMeta, spineUnitMeta, spineIdolMeta, idolList,
       combosByCharKey, combosByCharId,
       bgCategories: bgCategoryMeta.map(x => x.id),
       bgCategoryMeta,
@@ -924,6 +1002,7 @@ export class AssetCatalog {
     timeOfDay = '',
     emotion = '',
     character = '',
+    unit = '',
     project = null,
     limit = 40,
     offset = 0,
@@ -1051,32 +1130,66 @@ export class AssetCatalog {
     if (type === 'spine') {
       const scored = [];
       const charFilter = String(character || '').trim().toLowerCase();
+      const unitFilter = String(unit || '').trim().toLowerCase();
       const charIconSet = new Set(idx.speakerIcons?.characters || []);
       const subIconSet = new Set(idx.speakerIcons?.sub_characters || []);
+      const scopedGroupCounts = new Map();
+      let scopedTotal = 0;
+      const isCanonicalIdolFilter = /^(?:0(?:0[1-9]|1\d|2[0-8])|hazuki|ceo|other_sub)$/.test(charFilter);
       for (const item of idx.spineItems) {
-        if (category && category !== 'all' && item.group !== category && item.type !== category) continue;
-        if (charFilter && !`${item.charKey || ''} ${item.idolName} ${item.id}`.toLowerCase().includes(charFilter)) continue;
-        const s = matchScore(tokens, [item.key, item.idolName, item.charKey, item.label, item.group, item.groupLabel, item.id]);
-        if (s > 0) {
-          // Prioritize named idols over unnamed numeric NPC IDs (e.g. 803/804), and standing sprites over Q-chibi
-          const isNamed = !/^\d+$/.test(String(item.idolName || '').trim()) && item.idolName !== item.id;
-          const namedPriority = isNamed ? 200 : -200;
-          const catPriority = item.isCb ? -50
-            : (item.category === 'stand' ? 40
-              : (item.category === 'stand_costume' ? 30
-                : (item.category === 'stand_jersey' ? 20 : 10)));
-          const typePriority = item.type === 'characters' || item.type === 'sub_characters' ? 12 : 4;
-          scored.push({ item, score: s * 1000 + namedPriority * 10 + catPriority * 10 + typePriority });
+        if (unitFilter && unitFilter !== 'all' && item.unitId !== unitFilter) continue;
+        if (charFilter && charFilter !== 'all') {
+          if (isCanonicalIdolFilter) {
+            if (item.idolFilterId.toLowerCase() !== charFilter) continue;
+          } else {
+            const exactIdHit = item.idolFilterId.toLowerCase() === charFilter
+              || String(item.idolCharId || '').toLowerCase() === charFilter
+              || String(item.charKey || '').toLowerCase() === charFilter;
+            const fuzzyHit = exactIdHit || `${item.charKey || ''} ${item.idolName} ${item.idolCanonicalName || ''} ${(item.aliases || []).join(' ')}`.toLowerCase().includes(charFilter);
+            if (!fuzzyHit) continue;
+          }
         }
+        const s = matchScore(tokens, [
+          item.key, item.idolName, item.idolCanonicalName, item.charKey, item.label,
+          item.group, item.groupLabel, item.unitLabel, item.id, ...(item.aliases || []),
+        ]);
+        if (s <= 0) continue;
+        scopedTotal += 1;
+        scopedGroupCounts.set(item.group, (scopedGroupCounts.get(item.group) || 0) + 1);
+        if (category && category !== 'all' && item.group !== category && item.type !== category) continue;
+        // Prioritize named idols over unnamed numeric NPC IDs (e.g. 803/804), and standing sprites over Q-chibi
+        const isNamed = !/^\d+$/.test(String(item.idolName || '').trim()) && item.idolName !== item.id;
+        const namedPriority = isNamed ? 200 : -200;
+        const catPriority = item.isCb ? -50
+          : (item.category === 'stand' ? 40
+            : (item.category === 'stand_costume' ? 30
+              : (item.category === 'stand_jersey' ? 20 : 10)));
+        const typePriority = item.type === 'characters' || item.type === 'sub_characters' ? 12 : 4;
+        scored.push({ item, score: s * 1000 + namedPriority * 10 + catPriority * 10 + typePriority });
       }
-      scored.sort((a, b) => b.score - a.score || a.item.idolName.localeCompare(b.item.idolName, 'zh') || a.item.key.localeCompare(b.item.key));
+      scored.sort((a, b) => {
+        if (b.score !== a.score) return b.score - a.score;
+        const oa = IDOL_ORDER_INDEX.has(a.item.idolFilterId) ? IDOL_ORDER_INDEX.get(a.item.idolFilterId) : 999;
+        const ob = IDOL_ORDER_INDEX.has(b.item.idolFilterId) ? IDOL_ORDER_INDEX.get(b.item.idolFilterId) : 999;
+        return oa - ob || a.item.key.localeCompare(b.item.key);
+      });
+      const scopedGroupMeta = [...scopedGroupCounts.entries()]
+        .sort((a, b) => {
+          const ia = SPINE_GROUP_ORDER.indexOf(a[0]);
+          const ib = SPINE_GROUP_ORDER.indexOf(b[0]);
+          return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || b[1] - a[1];
+        })
+        .map(([id, count]) => ({ id, label: SPINE_GROUP_LABELS[id] || id, count }));
       return {
         type: 'spine',
         total: scored.length,
+        scopedTotal,
         totalAll: idx.spineItems.length,
-        groupMeta: idx.spineGroupMeta,
+        groupMeta: scopedGroupMeta,
+        unitMeta: idx.spineUnitMeta,
+        idolMeta: idx.spineIdolMeta,
         items: scored.slice(start, start + max).map(({ item }) => {
-          const cid = String(item.idolCharId || item.id || '').replace(/^091$/, '901').replace(/^ceo$/, '902');
+          const cid = String(item.idolCharId || item.id || '').replace(/^091$/, '901').replace(/^hazuki$/, '901').replace(/^ceo$/, '902').replace(/^802$/, '902');
           const isSub = item.type === 'sub_characters' || cid === '901' || cid === '902';
           const padCid = isSub ? cid : cid.padStart(3, '0');
           const iconUrl = isSub
@@ -1089,7 +1202,10 @@ export class AssetCatalog {
             id: item.id,
             charKey: item.charKey,
             idolCharId: item.idolCharId || null,
+            idolFilterId: item.idolFilterId,
             idolName: item.idolName,
+            unitId: item.unitId,
+            unitLabel: item.unitLabel,
             group: item.group,
             groupLabel: item.groupLabel,
             isCb: item.isCb,

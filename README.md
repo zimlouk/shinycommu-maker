@@ -42,27 +42,50 @@
 
 ---
 
-## 快速开始
+## 如何开始（新手 4 步上手）
 
-### 环境要求
-- **Node.js ≥ 22**（零外部 npm 依赖，无需 `npm install`）
-- 自备本地游戏素材目录（包含字体、UI 图集、背景、Spine、音频等，放入 `viewer/assets/` 或通过 `--assets` / `STUDIO_ASSETS` 挂载）
-- 可选：`ffmpeg` 或安装了 `av`（PyAV）的 Python 3（仅用于非 `.m4a` 音频自动转码）
+### 前置准备
+1. 安装 **[Node.js 22+](https://nodejs.org/)**（纯原生零依赖，无需 `npm install`）
+2. 自备一份本地 enza 游戏素材目录（包含字体、UI 图集、背景、Spine、音频等，具体结构见下文「本地素材准备与目录兼容规则」）
+3. *(可选)* 若需导入 `.wav` / `.mp3` / `.flac` 配音或 BGM 自动转 `.m4a`，本机安装 `ffmpeg` 或带 `PyAV` 的 Python 3 即可（直接传 `.m4a` 则无需转码工具）
 
-### 启动工作台
+### 第 1 步：获取制作器
+- **普通用户（推荐，免 Git）**：前往本仓库右侧 **[Releases 页面](https://github.com/zimlouk/shinycommu-maker/releases)** 下载最新纯代码压缩包 `ShinyCommu-Maker-vX.Y.Z.zip`，解压到任意英文/中文目录（压缩包不含版权素材，约 1~2 MB）。
+- **开发者（Git 克隆）**：
+  ```bash
+  git clone https://github.com/zimlouk/shinycommu-maker.git
+  cd shinycommu-maker
+  ```
 
-```bash
-# 挂载本地游戏素材目录直接启动（已内置播放器引擎，默认端口 18897）
-node server.mjs --assets /path/to/your-enza-assets
+### 第 2 步：挂载素材并启动
+- **Windows 一键启动（最简单）**：
+  - 做法 1：把你的本地素材放进解压后的 `viewer/assets/`，然后**双击 `start-studio.bat`**，会自动启动服务并打开浏览器 `http://127.0.0.1:18897/`；
+  - 做法 2：不想复制素材？直接把你的 enza 素材文件夹**拖到 `start-studio.bat` 图标上松手**，会自动以 `--assets` 挂载并打开浏览器！
+- **命令行启动（Windows / macOS / Linux 通用）**：
+  ```bash
+  # 挂载单个素材目录（支持自动向下识别 assets/ 与 downloads/）
+  node server.mjs --assets /path/to/your-enza-assets
 
-# 也可同时挂载多个素材目录，或继续指定外部 ShinyScenarioViewer 目录
-node server.mjs \
-  --port 18897 \
-  --assets /path/to/base-assets \
-  --assets /path/to/extra-assets
-```
+  # 同时挂载多个分散素材目录
+  node server.mjs \
+    --port 18897 \
+    --assets /path/to/base-assets \
+    --assets /path/to/extra-assets
+  ```
 
-Windows 用户也可直接双击 `start-studio.bat` 启动，随后访问 `http://127.0.0.1:18897/`。
+### 第 3 步：确认资源就绪并开始编排
+1. 打开页面后，点顶栏 **「工程设置」**，拉到底部查看 **「本地资源与挂载诊断」**：显示 **「✓ 核心 UI 就绪」** 且背景/立绘计数正常即可开始创作；
+2. 点顶栏 **「导入 / 新建」** 创建空白剧情（或导入官方剧情 JSON / 旧版 `.scpack`）；
+3. 日常编排：
+   - **底部横向胶片**：点选分镜卡、`＋插行` / `＋黑幕` / `＋停顿` / `拆行`、双击分幕名原地改名；
+   - **舞台下快编带**：实时填写说话人、日文台词与中文双语翻译，拖放音频绑定配音；
+   - **舞台底控制条**：一键选背景（支持上传自制背景图）、配乐、会话框、立绘（支持按 283 组合与偶像代表色快速筛服装）、前景/中景叠加层、音效；
+   - **右侧「演出精调」**：调立绘站位（或直接在舞台上拖拽）、待机姿势与表情、进退场、分支选项与跳转锚点；
+   - **顶栏「工程设置」**：配置开场章节标题弹窗并点 **「✦ 弹出测试」** 实机看效果。
+
+### 第 4 步：实机预览与分享打包
+- 点右上角粉色 **「保存并预览 ↗」**：自动保存并在独立全屏 Viewer 中完整播放；
+- 点 **「导出 ▾ → 打包独立 Viewer ZIP」**：自动把剧情 JSON 与你上传的所有自制背景、配音、配乐、音效、章节弹窗小图打成压缩包，发给同担即可直接播放。
 
 ### 环境变量
 

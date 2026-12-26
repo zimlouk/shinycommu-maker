@@ -318,6 +318,7 @@ export function createStudioServer(options = {}) {
         timeOfDay: url.searchParams.get('timeOfDay') || '',
         emotion: url.searchParams.get('emotion') || '',
         character: url.searchParams.get('character') || '',
+        unit: url.searchParams.get('unit') || '',
         project,
         limit: Number(url.searchParams.get('limit') || 40),
         offset: Number(url.searchParams.get('offset') || 0),
