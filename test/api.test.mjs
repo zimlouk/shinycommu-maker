@@ -137,15 +137,18 @@ test('HTTP API: CRUD, revision conflict, SSE notifications, search, and studioPr
     const favRes = await fetch(`${baseUrl}/favicon.ico`);
     assert.equal(favRes.status, 204);
 
-    // 7c-2. Card icon bilingual/alias search + q/query parameter compatibility
+    // 7c-2. Card icon valid-image filtering + bilingual/alias search + Spine real groups
     if (hasRealAssets) {
-      const jpRes = await (await fetch(`${baseUrl}/api/assets/search?type=card_icon&query=${encodeURIComponent('にちか')}&limit=5`)).json();
-      assert.ok(jpRes.total > 0, 'card_icon Japanese kana search "にちか" must match');
+      const jpRes = await (await fetch(`${baseUrl}/api/assets/search?type=card_icon&query=${encodeURIComponent('めぐる')}&limit=5`)).json();
+      assert.ok(jpRes.total > 0, 'card_icon Japanese kana search "めぐる" must match valid real images');
       assert.ok(jpRes.items[0].groupLabel, 'card_icon item must expose human-readable groupLabel');
       const zhRes = await (await fetch(`${baseUrl}/api/assets/search?type=card_icon&q=${encodeURIComponent('樱木')}&limit=5`)).json();
       assert.ok(zhRes.total > 0, 'card_icon Simplified Chinese search + ?q= alias must match');
       const romajiRes = await (await fetch(`${baseUrl}/api/assets/search?type=card_icon&query=meguru&limit=5`)).json();
       assert.ok(romajiRes.total > 0, 'card_icon romaji search "meguru" must match');
+      const spineRes = await (await fetch(`${baseUrl}/api/assets/search?type=spine&limit=10`)).json();
+      assert.ok(Array.isArray(spineRes.groupMeta) && spineRes.groupMeta.length > 0, 'spine must expose real groupMeta');
+      assert.ok(!spineRes.items[0]?.isCb, 'spine default sort must place standing sprites before Q-chibi');
       const fgCam = await (await fetch(`${baseUrl}/api/assets/search?type=fg&query=${encodeURIComponent('摄像机')}&limit=5`)).json();
       assert.ok(fgCam.items.some(i => i.id === '001741'), 'fg visual catalog must label 001741 as camcorder');
       assert.ok(Array.isArray(fgCam.categoryMeta) && fgCam.categoryMeta.length >= 5, 'fg must expose visual categoryMeta');
@@ -178,6 +181,32 @@ test('HTTP API: CRUD, revision conflict, SSE notifications, search, and studioPr
     assert.equal(exportedRows[0].text_cn, '测试台词');
     assert.equal(exportedRows[0].chapterPopup?.name, '第一章');
     assert.equal(exportedRows[0].uid, undefined);
+
+    // 7e. Custom scene BG upload: rejects invalid non-image, accepts valid PNG, serves with image/png MIME, passes lint & ZIP
+    const badBgResp = await fetch(`${baseUrl}/api/studio/projects/api_demo/bg`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': 'fake.jpg' },
+      body: Buffer.from('<!doctype html>not an image'),
+    });
+    assert.equal(badBgResp.status, 400);
+
+    const pngMagic = Buffer.from('89504e470d0a1a0a0000000d4948445200000001000000010802000000907753de', 'hex');
+    const upBgResp = await fetch(`${baseUrl}/api/studio/projects/api_demo/bg`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent('夕阳走廊.png') },
+      body: pngMagic,
+    });
+    assert.equal(upBgResp.status, 201);
+    const upBg = await upBgResp.json();
+    assert.match(upBg.id, /^studio\/api_demo\//);
+    const servedBg = await fetch(`${baseUrl}${upBg.thumbUrl}`);
+    assert.equal(servedBg.status, 200);
+    assert.equal(servedBg.headers.get('content-type'), 'image/png');
+
+    // Diagnostics exposed on /api/assets
+    const basicAssets = await (await fetch(`${baseUrl}/api/assets`)).json();
+    assert.ok(basicAssets.diagnostics && Array.isArray(basicAssets.diagnostics.activeMounts));
+    assert.equal(typeof basicAssets.diagnostics.coreReady, 'boolean');
   } finally {
     server.close();
     await rm(tmpDir, { recursive: true, force: true });

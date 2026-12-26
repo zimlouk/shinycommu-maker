@@ -57,6 +57,7 @@ export function createStagePane(ctx) {
   let scrubTimer = null;
   const bgLabelCache = new Map();
   const bgmLabelCache = new Map();
+  const seLabelCache = new Map();
   const fgLabelCache = new Map();
   const textFrameLabelCache = new Map();
 
@@ -287,12 +288,14 @@ export function createStagePane(ctx) {
         else if (ev.key === '0' || ev.key === 'Home') { nextX = 568; nextY = 640; }
         else if (ev.key === 'Enter' || ev.key === ' ') {
           ev.preventDefault();
+          ev.stopPropagation();
           ctx.focusCharacterEditor(ch.charLabel);
           return;
         } else {
           return;
         }
         ev.preventDefault();
+        ev.stopPropagation();
         ctx.commitCharacterTransform(ch.charLabel, { x: nextX, y: nextY });
       });
 
@@ -383,7 +386,7 @@ export function createStagePane(ctx) {
     frameBtn.addEventListener('click', () => ctx.openPicker('text_frame'));
     evidenceEl.appendChild(frameBtn);
 
-    // 4. Active characters on stage (or Spine picker button if stage has no characters)
+    // 4. Active characters on stage + persistent "+ 角色/换装" picker button
     if (snapshot.activeCharacters?.length) {
       for (const ch of snapshot.activeCharacters) {
         const castInfo = (project.cast || []).find(c => c.charLabel === ch.charLabel);
@@ -393,12 +396,21 @@ export function createStagePane(ctx) {
         chBtn.type = 'button';
         chBtn.className = 'evidence-pill';
         chBtn.dataset.pill = 'char';
+        if (snapshot.currentRow?.charLabel === ch.charLabel) chBtn.dataset.active = 'true';
         chBtn.style.setProperty('--idol-color', meta.color);
         chBtn.innerHTML = `<span class="evidence-dot"></span><span class="evidence-v">${escapeHtml(speakerName)}</span>`;
-        chBtn.title = `点击展开 ${speakerName} 动作与走位精调`;
+        chBtn.title = `点击在右侧精调 ${speakerName} 动作与走位`;
         chBtn.addEventListener('click', () => ctx.focusCharacterEditor(ch.charLabel));
         evidenceEl.appendChild(chBtn);
       }
+      const addCharBtn = document.createElement('button');
+      addCharBtn.type = 'button';
+      addCharBtn.className = 'evidence-pill plain-pill';
+      addCharBtn.dataset.pill = 'add-char';
+      addCharBtn.innerHTML = `<span class="evidence-k">＋立绘</span>`;
+      addCharBtn.title = '打开 Spine 立绘库（新增角色上场或更换服装）';
+      addCharBtn.addEventListener('click', () => ctx.openPicker('spine'));
+      evidenceEl.appendChild(addCharBtn);
     } else {
       const spBtn = document.createElement('button');
       spBtn.type = 'button';
@@ -410,27 +422,38 @@ export function createStagePane(ctx) {
       evidenceEl.appendChild(spBtn);
     }
 
-    // 5. Overlay / Flashback / Prop foreground layer (fg / middleFg) quick picker pill
-    const activeFg = snapshot.fg || snapshot.middleFg;
-    const fgLayerKind = snapshot.fg ? '前景' : (snapshot.middleFg ? '中景' : null);
+    // 5a. Foreground layer (fg — above characters) & 5b. Midground layer (middleFg — behind characters)
+    const fgId = snapshot.fg;
+    const midFgId = snapshot.middleFg;
     const fgBtn = document.createElement('button');
     fgBtn.type = 'button';
     fgBtn.className = 'evidence-pill plain-pill';
     fgBtn.dataset.pill = 'fg';
-    if (!activeFg) fgBtn.dataset.unset = 'true';
-    const fgName = activeFg ? (fgLabelCache.get(activeFg) || activeFg) : '叠加层 ▾';
-    fgBtn.innerHTML = `<span class="evidence-k">${fgLayerKind || '前景'}</span><span class="evidence-v">${escapeHtml(fgName)}</span>`;
-    fgBtn.title = '打开前景 / 滤镜 / 取景框叠加层库 (共 102 张)';
+    if (!fgId) fgBtn.dataset.unset = 'true';
+    const fgName = fgId ? (fgLabelCache.get(fgId) || fgId) : '▾';
+    fgBtn.innerHTML = `<span class="evidence-k">前景</span><span class="evidence-v">${escapeHtml(fgName)}</span>`;
+    fgBtn.title = '前景层（盖住人物与背景）· 点击打开 102 张共享叠加层库';
     fgBtn.addEventListener('click', () => ctx.openPicker('fg'));
     evidenceEl.appendChild(fgBtn);
 
-    // 6. SE quick picker pill (shows current row SE if set)
+    const midBtn = document.createElement('button');
+    midBtn.type = 'button';
+    midBtn.className = 'evidence-pill plain-pill';
+    midBtn.dataset.pill = 'midfg';
+    if (!midFgId) midBtn.dataset.unset = 'true';
+    const midName = midFgId ? (fgLabelCache.get(midFgId) || midFgId) : '▾';
+    midBtn.innerHTML = `<span class="evidence-k">中景</span><span class="evidence-v">${escapeHtml(midName)}</span>`;
+    midBtn.title = '中景层（仅叠加背景，人物不变色）· 与前景共用 102 张叠加层库';
+    midBtn.addEventListener('click', () => ctx.openPicker('middleFg'));
+    evidenceEl.appendChild(midBtn);
+
+    // 6. SE quick picker pill (shows current row SE Chinese label if set)
     const curSe = snapshot.currentRow?.se;
     const seBtn = document.createElement('button');
     seBtn.type = 'button';
     seBtn.className = 'evidence-pill plain-pill';
     seBtn.dataset.pill = 'se';
-    const seLabel = curSe ? (project.media?.se?.[curSe]?.title || curSe) : '选音 ▾';
+    const seLabel = curSe ? (project.media?.se?.[curSe]?.title || seLabelCache.get(curSe) || curSe) : '选音 ▾';
     seBtn.innerHTML = `<span class="evidence-k">音效</span><span class="evidence-v">${escapeHtml(seLabel)}</span>`;
     seBtn.title = '打开音效库与上传';
     seBtn.addEventListener('click', () => ctx.openPicker('se'));
@@ -489,13 +512,15 @@ export function createStagePane(ctx) {
     stopIfPlaying,
     previewChapterPopup,
     isPlaying: () => playing,
-    cacheLabels: ({ bg = [], bgm = [], fg = [], textFrame = [], bgMap = null, bgmMap = null, fgMap = null, textFrameMap = null }) => {
+    cacheLabels: ({ bg = [], bgm = [], se = [], fg = [], textFrame = [], bgMap = null, bgmMap = null, seMap = null, fgMap = null, textFrameMap = null }) => {
       if (bgMap) for (const [id, label] of Object.entries(bgMap)) bgLabelCache.set(id, label);
       if (bgmMap) for (const [id, label] of Object.entries(bgmMap)) bgmLabelCache.set(id, label);
+      if (seMap) for (const [id, label] of Object.entries(seMap)) seLabelCache.set(id, label);
       if (fgMap) for (const [id, label] of Object.entries(fgMap)) fgLabelCache.set(id, label);
       if (textFrameMap) for (const [id, label] of Object.entries(textFrameMap)) textFrameLabelCache.set(id, label);
       for (const item of bg) bgLabelCache.set(item.id, item.zhLabel);
       for (const item of bgm) bgmLabelCache.set(item.id, item.zhLabel);
+      for (const item of se) seLabelCache.set(item.id, item.zhLabel);
       for (const item of fg) fgLabelCache.set(item.id, item.shortLabel || item.zhLabel);
       for (const item of textFrame) textFrameLabelCache.set(item.id, item.shortLabel || item.label);
       const project = ctx.getProject();
@@ -505,6 +530,7 @@ export function createStagePane(ctx) {
       if (!id) return null;
       if (kind === 'bg') return bgLabelCache.get(id) || null;
       if (kind === 'bgm') return bgmLabelCache.get(id) || null;
+      if (kind === 'se') return seLabelCache.get(id) || null;
       if (kind === 'fg' || kind === 'middleFg') return fgLabelCache.get(id) || null;
       if (kind === 'textFrame') return textFrameLabelCache.get(id) || null;
       return null;

@@ -17,10 +17,12 @@
         <span class="enza-brand-title">シャニマスコミュ制作器</span>
       </div>
       <div class="header-project">
-        <label class="sr-only" for="project-select">切换工程</label>
-        <select id="project-select" class="enza-select project-select" title="切换已保存工程"></select>
+        <div class="dropdown">
+          <button id="btn-project-menu" class="enza-btn compact" type="button" aria-haspopup="menu" aria-expanded="false" title="切换已保存工程">工程 ▾</button>
+          <div id="project-menu" class="enza-popover-menu project-popover" role="menu" hidden></div>
+        </div>
         <label class="sr-only" for="project-title">作品标题</label>
-        <input id="project-title" class="enza-title-input" maxlength="120" placeholder="输入作品标题">
+        <input id="project-title" class="enza-title-input" maxlength="120" placeholder="输入作品标题" title="点击直接编辑当前作品标题">
         <span id="save-state" class="enza-status-pill" aria-live="polite">v1 · 已保存</span>
       </div>
     </div>
@@ -30,21 +32,27 @@
       <button id="btn-redo" class="enza-btn compact" type="button" title="重做 (Ctrl+Y)" disabled>重做</button>
       <button id="btn-save" class="enza-btn compact" type="button" title="保存工程 (Ctrl+S)">保存</button>
       <span class="header-divider" aria-hidden="true"></span>
-      <button id="btn-import" class="enza-btn compact" type="button">导入 / 新建</button>
-      <button id="btn-lint" class="enza-btn compact" type="button">
+      <button id="btn-import" class="enza-btn compact" type="button" title="新建空白工程、导入 .scpack 或 JSON、或批量匹配配音">导入 / 新建</button>
+      <button id="btn-project-settings" class="enza-btn compact" type="button" title="工程级设置：开场章节标题弹窗与默认播放参数">工程设置</button>
+      <button id="btn-lint" class="enza-btn compact" type="button" title="检查资源缺失、动画循环与计时问题，含一键批量修复">
         巡检<span id="lint-badge" class="enza-count-pill" hidden>0</span>
       </button>
-      <button id="btn-snapshots" class="enza-btn compact" type="button">快照</button>
+      <button id="btn-snapshots" class="enza-btn compact" type="button" title="查看与恢复历史保存快照">快照</button>
       <div class="dropdown">
         <button id="btn-export-menu" class="enza-btn compact" type="button" aria-haspopup="menu" aria-expanded="false">导出 ▾</button>
         <div id="export-menu" class="enza-popover-menu" role="menu" hidden>
-          <button id="btn-export-json" role="menuitem" type="button">下载剧情 JSON</button>
-          <button id="btn-export-zip" role="menuitem" type="button">打包 Viewer ZIP</button>
-          <button id="btn-batch-voice" role="menuitem" type="button">批量匹配配音…</button>
+          <button id="btn-export-zip" role="menuitem" type="button">
+            <span>打包独立 Viewer ZIP</span>
+            <small class="menu-item-hint">含剧情与全部自制音频/贴图，发别人可直接播</small>
+          </button>
+          <button id="btn-export-json" role="menuitem" type="button">
+            <span>下载纯剧情 JSON</span>
+            <small class="menu-item-hint">仅台词与演出指令文本，不含音频与贴图</small>
+          </button>
         </div>
       </div>
-      <button id="btn-theme" class="enza-btn compact" type="button" title="切换昼光 / 夜幕主题">昼光</button>
-      <button id="btn-publish" class="enza-btn-pink ts-button" type="button">在 Viewer 打开 ↗</button>
+      <button id="btn-theme" class="enza-btn compact" type="button" title="切换昼光 / 夜幕主题">☀ 昼光</button>
+      <button id="btn-publish" class="enza-btn-pink ts-button" type="button" title="自动保存工程并发布到内置独立 Viewer 中完整播放">保存并预览 ↗</button>
     </div>
   </header>
 
@@ -122,22 +130,19 @@
         <div class="dock-right">
           <div id="batch-bar" class="dock-batch-bar" hidden>
             <span id="batch-count" class="enza-status-pill pill-pink">已选 0</span>
-            <button id="btn-batch-merge" class="enza-btn compact" type="button">合并</button>
-            <button id="btn-batch-frame" class="enza-btn compact" type="button">改框</button>
+            <button id="btn-batch-merge" class="enza-btn compact" type="button" title="将勾选的多行台词合并为一行">合并</button>
+            <button id="btn-batch-frame" class="enza-btn compact" type="button" title="打开会话框库，为所选行批量更换会话框">批量换框</button>
             <button id="btn-batch-delete" class="enza-btn compact danger-ink" type="button">删所选</button>
-            <button id="btn-batch-clear" class="enza-btn compact" type="button">取消</button>
+            <button id="btn-batch-clear" class="enza-btn compact" type="button">取消勾选</button>
           </div>
-          <div class="dock-row-ops">
-            <button id="btn-row-prev-move" class="enza-btn compact" type="button" title="左移/上移当前行 (Alt+↑)">◀ 移前</button>
-            <button id="btn-row-next-move" class="enza-btn compact" type="button" title="右移/下移当前行 (Alt+↓)">移后 ▶</button>
-            <button id="btn-row-split" class="enza-btn compact" type="button" title="将当前台词拆成两行">拆行</button>
+          <div id="dock-row-ops" class="dock-row-ops">
+            <button id="btn-row-prev-move" class="enza-btn compact" type="button" title="左移当前行 (Alt+←)">◀ 移前</button>
+            <button id="btn-row-next-move" class="enza-btn compact" type="button" title="右移当前行 (Alt+→)">移后 ▶</button>
+            <button id="btn-row-split" class="enza-btn compact" type="button" title="按换行或句读智能拆成两行">拆行</button>
             <button id="btn-row-insert" class="enza-btn compact" type="button" title="在当前行后插入新台词">＋插行</button>
             <button id="btn-hud-curtain" class="enza-btn compact" type="button" title="在当前行后插入黑幕渐入转场">＋黑幕</button>
             <button id="btn-hud-wait" class="enza-btn compact" type="button" title="在当前行后插入 1 秒空镜停顿">＋停顿</button>
             <button id="btn-row-delete" class="enza-btn compact danger-ink" type="button" title="删除当前行">删除</button>
-            <span class="header-divider" aria-hidden="true"></span>
-            <button id="btn-normalize-periods" class="enza-btn compact" type="button" title="一键移除全剧日文句末句号">去句号</button>
-            <button id="btn-sync-timing" class="enza-btn compact" type="button" title="按节拍槽位自动同步整轨时长">同步计时</button>
           </div>
         </div>
       </div>

@@ -3,6 +3,7 @@ import {
   applyMutations,
   findRowByUid,
   flattenRows,
+  stripCnNewlines,
   stripTrailingPeriods,
   syncAutoWaitTimes,
 } from '/core/scenario-model.mjs';
@@ -16,6 +17,7 @@ const state = {
   projects: [],
   project: null,
   savedRevision: 0,
+  savedFingerprint: '',
   dirty: false,
   saving: false,
   activeActId: null,
@@ -24,12 +26,14 @@ const state = {
   playingFlatIndex: null,
   lintReport: { ok: true, errorCount: 0, warningCount: 0, issues: [] },
   dockMode: 'filmstrip', // 'filmstrip' | 'rhythm'
+  assetDiagnostics: null,
   undoStack: [],
   redoStack: [],
 };
 
 // DOM references
-const projectSelect = document.getElementById('project-select');
+const btnProjectMenu = document.getElementById('btn-project-menu');
+const projectMenu = document.getElementById('project-menu');
 const titleInput = document.getElementById('project-title');
 const saveStateEl = document.getElementById('save-state');
 const btnSave = document.getElementById('btn-save');
@@ -37,6 +41,7 @@ const btnUndo = document.getElementById('btn-undo');
 const btnRedo = document.getElementById('btn-redo');
 const btnPublish = document.getElementById('btn-publish');
 const btnImport = document.getElementById('btn-import');
+const btnProjectSettings = document.getElementById('btn-project-settings');
 const btnLint = document.getElementById('btn-lint');
 const lintBadge = document.getElementById('lint-badge');
 const btnSnapshots = document.getElementById('btn-snapshots');
@@ -52,6 +57,41 @@ const sseBannerText = document.getElementById('sse-banner-text');
 const toastRegion = document.getElementById('toast-region');
 
 let lintTimer = null;
+let lintReqSeq = 0;
+let lastCoalesceKey = null;
+let lastCoalesceAt = 0;
+let pendingCharFocusHint = null;
+
+function computeProjectFingerprint(proj) {
+  if (!proj) return '';
+  try {
+    return JSON.stringify({
+      title: proj.title,
+      settings: proj.settings,
+      cast: proj.cast,
+      media: proj.media,
+      acts: proj.acts,
+    });
+  } catch (_) {
+    return String(Date.now());
+  }
+}
+
+function syncDirtyState() {
+  if (!state.project) return;
+  state.dirty = state.savedFingerprint !== '' && computeProjectFingerprint(state.project) !== state.savedFingerprint;
+}
+
+function confirmDiscardUnsaved(actionText) {
+  if (!state.dirty) return true;
+  return window.confirm(`当前工程「${state.project?.title || ''}」有未保存修改，确定要丢弃更改并${actionText}吗？`);
+}
+
+window.addEventListener('beforeunload', ev => {
+  if (!state.dirty) return;
+  ev.preventDefault();
+  ev.returnValue = '';
+});
 
 function toast(message, tone = 'info') {
   const el = document.createElement('div');
@@ -91,21 +131,41 @@ function updateTopbarState() {
 }
 
 function renderProjectSelect() {
-  projectSelect.innerHTML = '';
-  for (const p of state.projects) {
-    const opt = document.createElement('option');
-    opt.value = p.id;
-    opt.textContent = `${p.title} (${p.rowCount}行)`;
-    if (state.project && p.id === state.project.id) opt.selected = true;
-    projectSelect.appendChild(opt);
+  projectMenu.innerHTML = '';
+  const list = [...state.projects];
+  if (state.project && !list.some(p => p.id === state.project.id)) {
+    list.unshift({ id: state.project.id, title: state.project.title, rowCount: flattenRows(state.project).length, unsaved: true });
   }
-  if (state.project && !state.projects.some(p => p.id === state.project.id)) {
-    const opt = document.createElement('option');
-    opt.value = state.project.id;
-    opt.textContent = `${state.project.title} (未保存)`;
-    opt.selected = true;
-    projectSelect.prepend(opt);
+  for (const p of list) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.role = 'menuitem';
+    const isCur = state.project && p.id === state.project.id;
+    if (isCur) btn.dataset.active = 'true';
+    btn.innerHTML = `
+      <span>${isCur ? '✓ ' : ''}${escapeHtml(p.title)}</span>
+      <small class="menu-item-hint">${p.unsaved ? '新建未保存' : `${p.rowCount} 行`}</small>
+    `;
+    btn.addEventListener('click', async () => {
+      projectMenu.hidden = true;
+      btnProjectMenu.setAttribute('aria-expanded', 'false');
+      if (isCur) return;
+      if (!confirmDiscardUnsaved(`切换到《${p.title}》`)) return;
+      try {
+        const proj = await api.loadProject(p.id);
+        loadProjectObject(proj, { resetHistory: true });
+      } catch (err) {
+        toast(`打开工程失败：${err.message}`, 'error');
+      }
+    });
+    projectMenu.appendChild(btn);
   }
+}
+
+function escapeHtml(str) {
+  return String(str ?? '').replace(/[&<>"']/g, ch => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  }[ch]));
 }
 
 function ensureValidSelection() {
@@ -154,8 +214,11 @@ function scheduleLint() {
 
 async function runLint() {
   if (!state.project) return state.lintReport;
+  const seq = ++lintReqSeq;
   try {
-    state.lintReport = await api.lintProject(state.project.id, state.project);
+    const report = await api.lintProject(state.project.id, state.project);
+    if (seq !== lintReqSeq) return state.lintReport;
+    state.lintReport = report;
     updateTopbarState();
     scriptPane.render({ keepDom: true });
   } catch (_) {}
@@ -170,12 +233,18 @@ function renderAll({ scrubImmediate = false, scrollToSelected = false, keepDom =
   stagePane.scheduleScrub({ immediate: scrubImmediate });
 }
 
-function commitMutation(operations, label = '编辑', { keepDom = false, scrubImmediate = false } = {}) {
+function commitMutation(operations, label = '编辑', { keepDom = false, scrubImmediate = false, coalesceKey = null } = {}) {
   if (!state.project) return null;
-  pushUndoSnapshot();
+  const now = Date.now();
+  const shouldCoalesce = Boolean(coalesceKey && coalesceKey === lastCoalesceKey && (now - lastCoalesceAt) < 650);
+  if (!shouldCoalesce) {
+    pushUndoSnapshot();
+  }
+  lastCoalesceKey = coalesceKey || null;
+  lastCoalesceAt = now;
   const { project: next, summary } = applyMutations(state.project, operations);
   state.project = next;
-  state.dirty = true;
+  syncDirtyState();
   if (summary.createdUids?.length === 1 && operations.some(o => o.op === 'insert' || o.op === 'add_act')) {
     state.selectedUid = summary.createdUids[0];
   }
@@ -189,6 +258,7 @@ function loadProjectObject(projectObj, { resetHistory = false } = {}) {
   audition.stop();
   state.project = structuredClone(projectObj);
   state.savedRevision = projectObj.revision || 1;
+  state.savedFingerprint = computeProjectFingerprint(state.project);
   state.dirty = false;
   state.multiSelectedUids.clear();
   state.playingFlatIndex = null;
@@ -200,6 +270,10 @@ function loadProjectObject(projectObj, { resetHistory = false } = {}) {
   const firstAct = state.project.acts[0];
   state.activeActId = firstAct?.id || null;
   state.selectedUid = firstAct?.rows[0]?.uid || null;
+  if (state.project.media?.bg) {
+    const bgMap = Object.fromEntries(Object.entries(state.project.media.bg).map(([id, m]) => [id, m?.title || id]));
+    stagePane.cacheLabels({ bgMap });
+  }
   renderProjectSelect();
   renderAll({ scrubImmediate: true, scrollToSelected: true });
   runLint();
@@ -213,6 +287,7 @@ async function refreshProjectList() {
 
 async function saveCurrentProject({ reason = null, force = false } = {}) {
   if (!state.project || state.saving) return;
+  scriptPane.flushPendingTiming();
   state.saving = true;
   updateTopbarState();
   try {
@@ -222,6 +297,7 @@ async function saveCurrentProject({ reason = null, force = false } = {}) {
     });
     state.project = res.project;
     state.savedRevision = res.revision;
+    state.savedFingerprint = computeProjectFingerprint(state.project);
     state.dirty = false;
     sseBanner.hidden = true;
     await refreshProjectList();
@@ -250,6 +326,7 @@ const ctx = {
   getMultiSelectedUids: () => state.multiSelectedUids,
   getPlayingFlatIndex: () => state.playingFlatIndex,
   getLintIssues: () => state.lintReport.issues || [],
+  getAssetDiagnostics: () => state.assetDiagnostics,
   toast,
   refreshProjectList,
   loadProjectObject,
@@ -260,6 +337,7 @@ const ctx = {
     scriptPane.flushPendingTiming();
     const act = state.project?.acts.find(a => a.id === actId);
     if (!act) return;
+    pendingCharFocusHint = null;
     state.activeActId = act.id;
     state.selectedUid = act.rows[0]?.uid || null;
     state.multiSelectedUids.clear();
@@ -270,6 +348,7 @@ const ctx = {
     scriptPane.flushPendingTiming();
     const loc = state.project ? findRowByUid(state.project, uid) : null;
     if (!loc) return;
+    pendingCharFocusHint = null;
     const sameAct = loc.act.id === state.activeActId;
     state.activeActId = loc.act.id;
     state.selectedUid = uid;
@@ -283,6 +362,11 @@ const ctx = {
   toggleMultiSelect: uid => {
     if (state.multiSelectedUids.has(uid)) state.multiSelectedUids.delete(uid);
     else state.multiSelectedUids.add(uid);
+    scriptPane.render({ keepDom: true });
+  },
+
+  clearMultiSelection: () => {
+    state.multiSelectedUids.clear();
     scriptPane.render({ keepDom: true });
   },
 
@@ -353,10 +437,39 @@ const ctx = {
     commitMutation([{ op: 'move', uid: state.selectedUid, targetActId: loc.act.id, toIndex: targetIdx }], '移动行', { scrubImmediate: true });
   },
 
+  batchPatchRows: (uids, patch, label = '批量更新') => {
+    if (!uids?.length) return;
+    commitMutation([{ op: 'batch_update', uids, patch }], label, { scrubImmediate: true });
+  },
+
+  batchUpdateEntries: (updates, label = '批量更新') => {
+    if (!updates?.length) return;
+    const ops = updates.map(({ uid, patch }) => ({ op: 'update', uid, patch }));
+    commitMutation(ops, label, { scrubImmediate: true });
+  },
+
+  applySpineSelection: (rowPatch, member) => {
+    if (!state.project || !state.selectedUid) return;
+    const ops = [];
+    if (member) {
+      const existing = (state.project.cast || []).find(c => c.charLabel === member.charLabel);
+      const mergedMember = existing
+        ? { ...existing, ...member, speaker: existing.speaker || member.speaker }
+        : member;
+      ops.push({ op: 'upsert_cast', member: mergedMember });
+    }
+    ops.push({ op: 'update', uid: state.selectedUid, patch: rowPatch });
+    commitMutation(ops, `选择立绘 ${member?.speaker || rowPatch.charId || ''}`, { scrubImmediate: true });
+  },
+
   splitSelectedRow: () => {
     if (!state.selectedUid) return;
-    commitMutation([{ op: 'split', uid: state.selectedUid }], '拆分台词', { scrubImmediate: true });
-    toast('已拆分为两行', 'ok');
+    try {
+      commitMutation([{ op: 'split', uid: state.selectedUid }], '拆分台词', { scrubImmediate: true });
+      toast('已按句读智能拆分为两行', 'ok');
+    } catch (err) {
+      toast(err.message, 'error');
+    }
   },
 
   deleteSelectedRow: () => {
@@ -373,6 +486,11 @@ const ctx = {
     commitMutation([{ op: 'delete', uid: uidToDelete }], '删除行', { scrubImmediate: true });
   },
 
+  renameActById: (actId, name) => {
+    if (!actId || !name) return;
+    commitMutation([{ op: 'rename_act', actId, name }], '重命名幕');
+  },
+
   renameActiveAct: name => {
     if (!state.activeActId) return;
     commitMutation([{ op: 'rename_act', actId: state.activeActId, name }], '重命名幕');
@@ -385,18 +503,24 @@ const ctx = {
     const added = state.project.acts[state.project.acts.length - 1];
     state.activeActId = added.id;
     state.selectedUid = added.rows[0]?.uid || null;
-    renderAll({ scrubImmediate: true });
+    renderAll({ scrubImmediate: true, scrollToSelected: true });
   },
 
-  deleteActiveAct: () => {
+  deleteActiveAct: (targetActId = null) => {
     if (!state.project || state.project.acts.length <= 1) return;
-    const curId = state.activeActId;
+    const curId = targetActId || state.activeActId;
+    const act = state.project.acts.find(a => a.id === curId);
+    if (!act) return;
+    if (!window.confirm(`确定要删除分幕「${act.name}」（共 ${act.rows.length} 行）吗？删除后可通过撤销恢复。`)) return;
     commitMutation([{ op: 'delete_act', actId: curId }], '删除幕', { scrubImmediate: true });
     const first = state.project.acts[0];
     state.activeActId = first.id;
     state.selectedUid = first.rows[0]?.uid || null;
     renderAll({ scrubImmediate: true });
   },
+
+  getPendingCharFocusHint: () => pendingCharFocusHint,
+  clearPendingCharFocusHint: () => { pendingCharFocusHint = null; },
 
   commitCharacterTransform: (charLabel, { x, y }) => {
     const row = getSelectedRow();
@@ -408,17 +532,28 @@ const ctx = {
   focusCharacterEditor: charLabel => {
     const row = getSelectedRow();
     if (row && !row.charLabel && charLabel) {
+      pendingCharFocusHint = null;
       ctx.patchSelectedRow({ charLabel }, `选中角色 ${charLabel}`);
+    } else if (row && charLabel && row.charLabel !== charLabel) {
+      pendingCharFocusHint = charLabel;
+    } else {
+      pendingCharFocusHint = null;
     }
     scriptPane.openTune();
   },
 
   upsertCastMember: member => {
-    commitMutation([{ op: 'upsert_cast', member }], `登记角色 ${member.speaker || member.charLabel}`);
+    const existing = (state.project?.cast || []).find(c => c.charLabel === member.charLabel);
+    const merged = existing
+      ? { ...existing, ...member, speaker: existing.speaker || member.speaker }
+      : member;
+    commitMutation([{ op: 'upsert_cast', member: merged }], `登记角色 ${merged.speaker || merged.charLabel}`);
   },
 
   registerProjectMedia: (kind, id, meta) => {
     if (!state.project) return;
+    if (!state.project.media) state.project.media = { voice: {}, bgm: {}, se: {}, bg: {} };
+    if (!state.project.media[kind]) state.project.media[kind] = {};
     state.project.media[kind][id] = meta;
     state.dirty = true;
     updateTopbarState();
@@ -435,10 +570,25 @@ const ctx = {
     toast(res.changedCount > 0 ? `已移除 ${res.changedCount} 行日文句末句号` : '全剧已无日文句末句号', 'ok');
   },
 
-  syncProjectTiming: () => {
+  stripProjectCnNewlines: () => {
     if (!state.project) return;
     pushUndoSnapshot();
+    const res = stripCnNewlines(state.project);
+    state.project = res.project;
+    if (res.changedCount > 0) state.dirty = true;
+    renderAll({ scrubImmediate: true });
+    scheduleLint();
+    toast(res.changedCount > 0 ? `已将 ${res.changedCount} 行中文台词整理为单行` : '全剧中文台词已无手动换行', 'ok');
+  },
+
+  syncProjectTiming: () => {
+    if (!state.project) return;
     const res = syncAutoWaitTimes(state.project);
+    if (!res.slotRowCount) {
+      toast('当前工程未启用节拍槽位（广播剧整轨对齐模式），无需同步');
+      return;
+    }
+    pushUndoSnapshot();
     state.project = res.project;
     if (res.updatedCount > 0) state.dirty = true;
     renderAll({ scrubImmediate: true });
@@ -449,6 +599,11 @@ const ctx = {
         : `已更新 ${res.updatedCount} 行，仍存在最大 ${res.maxDriftMs} ms 偏移，请在节拍音轨排查`,
       res.maxDriftMs === 0 ? 'ok' : 'error',
     );
+  },
+
+  updateProjectSettings: (patch, label = '更新工程设置') => {
+    if (!state.project) return;
+    commitMutation([{ op: 'update_settings', patch }], label);
   },
 
   updateChapterPopup: (patch, label = '更新章节弹窗') => {
@@ -463,16 +618,21 @@ const ctx = {
     const cur = state.project.settings?.chapterPopup || {};
     const name = String(cur.name || state.project.title || '').trim();
     if (!name) {
-      toast('请先填写章节标题再试看弹窗', 'error');
+      toast('请先填写章节标题再测试弹窗', 'error');
       return;
     }
     stagePane.previewChapterPopup({ ...cur, enabled: true, name });
   },
 
-  openPicker: type => drawers.openPicker(type),
+  confirmDiscardUnsaved,
+  openPicker: (type, opts) => drawers.openPicker(type, opts),
+  openBatchVoice: () => drawers.openBatchVoiceDialog(),
+  openProjectSettings: () => drawers.openProjectSettingsDrawer(),
   cacheAssetLabels: labels => stagePane.cacheLabels(labels),
   resolveAssetLabel: (kind, id) => stagePane.getLabel(kind, id),
   flushPendingTiming: () => scriptPane.flushPendingTiming(),
+  getDockMode: () => state.dockMode,
+  scrollRhythmToAct: actId => rhythmView.scrollToAct?.(actId),
 };
 
 const stagePane = createStagePane(ctx);
@@ -481,14 +641,13 @@ const rhythmView = createRhythmView(ctx);
 const drawers = createDrawers(ctx);
 
 // ── Wiring: Header, HUD Material Buttons, Bottom Dock ───────
-projectSelect.addEventListener('change', async () => {
-  const id = projectSelect.value;
-  if (!id || (state.project && id === state.project.id)) return;
-  try {
-    const proj = await api.loadProject(id);
-    loadProjectObject(proj, { resetHistory: true });
-  } catch (err) {
-    toast(`打开工程失败：${err.message}`, 'error');
+btnProjectMenu.addEventListener('click', () => {
+  const open = !projectMenu.hidden;
+  projectMenu.hidden = open;
+  btnProjectMenu.setAttribute('aria-expanded', String(!open));
+  if (!open) {
+    exportMenu.hidden = true;
+    btnExportMenu.setAttribute('aria-expanded', 'false');
   }
 });
 
@@ -538,13 +697,30 @@ document.getElementById('btn-row-insert').addEventListener('click', () => {
   ctx.insertRowAfterSelected({ speaker: cur?.speaker || '', text: '' });
 });
 document.getElementById('btn-row-delete').addEventListener('click', () => ctx.deleteSelectedRow());
-document.getElementById('btn-normalize-periods').addEventListener('click', () => ctx.stripProjectPeriods());
-document.getElementById('btn-sync-timing').addEventListener('click', () => ctx.syncProjectTiming());
 
 // Batch actions
 document.getElementById('btn-batch-merge').addEventListener('click', () => {
   const uids = [...state.multiSelectedUids];
-  if (uids.length < 2) return;
+  if (uids.length < 2) {
+    toast('至少勾选 2 行台词才可合并', 'info');
+    return;
+  }
+  const locs = uids.map(u => findRowByUid(state.project, u)).filter(Boolean).sort((a, b) => a.flatIndex - b.flatIndex);
+  const dropped = [];
+  for (const l of locs.slice(1)) {
+    const r = l.row;
+    if (r.voice) dropped.push('配音');
+    if (r.bg) dropped.push('背景切换');
+    if (r.bgm) dropped.push('配乐切换');
+    if (r.se) dropped.push('音效');
+    if (r.charLabel) dropped.push('角色指令');
+    if (r.fg || r.middleFg) dropped.push('叠加层');
+    if (r.effectTarget) dropped.push('幕布转场');
+  }
+  if (dropped.length) {
+    const uniq = [...new Set(dropped)].join('、');
+    if (!window.confirm(`合并将保留第 1 行的演出，后续行的「${uniq}」会被丢弃。确定继续合并这 ${uids.length} 行吗？`)) return;
+  }
   commitMutation([{ op: 'merge', uids }], '合并台词', { scrubImmediate: true });
   state.multiSelectedUids.clear();
   toast(`已合并 ${uids.length} 行台词`, 'ok');
@@ -552,14 +728,12 @@ document.getElementById('btn-batch-merge').addEventListener('click', () => {
 document.getElementById('btn-batch-frame').addEventListener('click', () => {
   const uids = [...state.multiSelectedUids];
   if (!uids.length) return;
-  const cur = getSelectedRow()?.textFrame || '001';
-  const next = { '001': '002', '002': '003', '003': 'off', off: '001' }[cur] || '001';
-  commitMutation([{ op: 'batch_update', uids, patch: { textFrame: next } }], `批量台词框 ${next}`, { scrubImmediate: true });
-  toast(`已将 ${uids.length} 行台词框设为 ${next}`, 'ok');
+  drawers.openPicker('text_frame', { batchUids: uids });
 });
 document.getElementById('btn-batch-delete').addEventListener('click', () => {
   const uids = [...state.multiSelectedUids];
   if (!uids.length) return;
+  if (uids.length >= 3 && !window.confirm(`确定要删除勾选的 ${uids.length} 行吗？`)) return;
   commitMutation([{ op: 'delete', uids }], '批量删除', { scrubImmediate: true });
   state.multiSelectedUids.clear();
   toast(`已删除 ${uids.length} 行`, 'ok');
@@ -571,6 +745,7 @@ document.getElementById('btn-batch-clear').addEventListener('click', () => {
 
 btnSave.addEventListener('click', () => saveCurrentProject());
 btnImport.addEventListener('click', () => drawers.openImportDialog());
+btnProjectSettings.addEventListener('click', () => drawers.openProjectSettingsDrawer());
 btnLint.addEventListener('click', () => drawers.openLintDrawer());
 btnSnapshots.addEventListener('click', () => drawers.openSnapshotsDrawer());
 
@@ -581,7 +756,7 @@ btnUndo.addEventListener('click', () => {
   state.project = prev.project;
   state.selectedUid = prev.selectedUid;
   state.activeActId = prev.activeActId;
-  state.dirty = true;
+  syncDirtyState();
   renderAll({ scrubImmediate: true });
   scheduleLint();
 });
@@ -593,7 +768,7 @@ btnRedo.addEventListener('click', () => {
   state.project = next.project;
   state.selectedUid = next.selectedUid;
   state.activeActId = next.activeActId;
-  state.dirty = true;
+  syncDirtyState();
   renderAll({ scrubImmediate: true });
   scheduleLint();
 });
@@ -602,35 +777,45 @@ btnExportMenu.addEventListener('click', () => {
   const open = !exportMenu.hidden;
   exportMenu.hidden = open;
   btnExportMenu.setAttribute('aria-expanded', String(!open));
+  if (!open) {
+    projectMenu.hidden = true;
+    btnProjectMenu.setAttribute('aria-expanded', 'false');
+  }
 });
 document.addEventListener('click', ev => {
-  if (!exportMenu.hidden && !ev.target.closest('.dropdown')) {
-    exportMenu.hidden = true;
-    btnExportMenu.setAttribute('aria-expanded', 'false');
+  if (!ev.target.closest('.dropdown')) {
+    if (!exportMenu.hidden) {
+      exportMenu.hidden = true;
+      btnExportMenu.setAttribute('aria-expanded', 'false');
+    }
+    if (!projectMenu.hidden) {
+      projectMenu.hidden = true;
+      btnProjectMenu.setAttribute('aria-expanded', 'false');
+    }
   }
 });
 document.getElementById('btn-export-json').addEventListener('click', async () => {
   exportMenu.hidden = true;
-  try { await api.downloadBlob(state.project, 'json'); toast('剧情 JSON 已开始下载', 'ok'); }
+  scriptPane.flushPendingTiming();
+  try { await api.downloadBlob(state.project, 'json'); toast('纯剧情 JSON 已开始下载', 'ok'); }
   catch (err) { toast(`导出失败：${err.message}`, 'error'); }
 });
 document.getElementById('btn-export-zip').addEventListener('click', async () => {
   exportMenu.hidden = true;
-  try { await api.downloadBlob(state.project, 'zip'); toast('Viewer ZIP 已打包下载', 'ok'); }
+  scriptPane.flushPendingTiming();
+  try { await api.downloadBlob(state.project, 'zip'); toast('独立 Viewer ZIP 已打包下载', 'ok'); }
   catch (err) { toast(`打包失败：${err.message}`, 'error'); }
-});
-document.getElementById('btn-batch-voice').addEventListener('click', () => {
-  exportMenu.hidden = true;
-  drawers.openBatchVoiceDialog();
 });
 
 btnPublish.addEventListener('click', async () => {
   if (!state.project) return;
+  scriptPane.flushPendingTiming();
   btnPublish.disabled = true;
   try {
     if (state.dirty) await saveCurrentProject({ reason: 'before-publish' });
-    const res = await api.publish(state.project, 'transCover');
-    toast('已发布到 Viewer，正在打开…', 'ok');
+    const mode = state.project.settings?.previewMode || 'transCover';
+    const res = await api.publish(state.project, mode);
+    toast('已保存并发布到独立 Viewer，正在打开…', 'ok');
     window.open(res.url, '_blank', 'noopener');
   } catch (err) {
     toast(`发布失败：${err.message}`, 'error');
@@ -643,7 +828,7 @@ btnPublish.addEventListener('click', async () => {
 const savedTheme = localStorage.getItem('studio-theme') === 'night' ? 'night' : 'day';
 function applyTheme(theme) {
   document.documentElement.dataset.theme = theme;
-  btnTheme.textContent = theme === 'day' ? '昼光' : '夜幕';
+  btnTheme.textContent = theme === 'day' ? '☀ 昼光' : '🌙 夜幕';
   localStorage.setItem('studio-theme', theme);
 }
 applyTheme(savedTheme);
@@ -673,10 +858,11 @@ document.addEventListener('keydown', ev => {
     return;
   }
   if (ev.key === 'Escape') {
-    if (!exportMenu.hidden) { exportMenu.hidden = true; return; }
+    if (!exportMenu.hidden) { exportMenu.hidden = true; btnExportMenu.setAttribute('aria-expanded', 'false'); return; }
+    if (!projectMenu.hidden) { projectMenu.hidden = true; btnProjectMenu.setAttribute('aria-expanded', 'false'); return; }
     if (drawers.isAnyOpen()) { drawers.closeAll(); return; }
-    if (scriptPane.isSideOpen()) { scriptPane.closeSide(); return; }
     if (stagePane.isPlaying()) { stagePane.stopIfPlaying(); return; }
+    if (inInput && typeof ev.target.blur === 'function') { ev.target.blur(); return; }
   }
   if (inInput) return;
 
@@ -731,10 +917,14 @@ async function init() {
     if (r?.speakerIcons) {
       setAvailableSpeakerIcons(r.speakerIcons);
     }
+    if (r?.diagnostics) {
+      state.assetDiagnostics = r.diagnostics;
+    }
     if (r?.labels) {
       stagePane.cacheLabels({
         bgMap: r.labels.bg,
         bgmMap: r.labels.bgm,
+        seMap: r.labels.se,
         fgMap: r.labels.fg,
         textFrameMap: r.labels.textFrame,
       });
@@ -778,6 +968,7 @@ async function init() {
         ],
       });
       loadProjectObject(starter, { resetHistory: true });
+      state.savedFingerprint = '';
       state.dirty = true;
       updateTopbarState();
     }

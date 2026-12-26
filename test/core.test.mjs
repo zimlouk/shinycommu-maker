@@ -5,8 +5,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createStudioRuntime } from '../core/runtime.mjs';
+import { expandAssetMounts, resolveMountedAssetFile } from '../core/asset-catalog.mjs';
 import { ConflictError } from '../core/project-store.mjs';
-import { applyMutations, computeStageStateAt, flattenRows } from '../core/scenario-model.mjs';
+import { applyMutations, computeStageStateAt, flattenRows, stripCnNewlines } from '../core/scenario-model.mjs';
 import { createProject, importScenario, upgradeProject, viewerRows } from '../core/schema.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -283,6 +284,94 @@ test('Linter flags pure relay animation placed in charAnim1 (RELAY_ANIM_IN_ANIM1
     });
     const lintGood = await rt.lint(m2.project);
     assert.ok(!lintGood.issues.some(i => i.code === 'RELAY_ANIM_IN_ANIM1'), 'wait1 should clear RELAY_ANIM_IN_ANIM1');
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('Smart split respects newline/punctuation boundaries, rejects empty non-dialogue rows, and stripCnNewlines cleans CN lines', () => {
+  const proj = createProject({
+    id: 'split_demo',
+    title: '拆行与中文整理测试',
+    rows: [
+      { bg: '00001', waitType: 'time', waitTime: 1000 },
+      { speaker: '真乃', text: 'おはようございます！\n今日もいい天気ですね', text_cn: '早上好！\n今天天气真好' },
+      { speaker: 'めぐる', text: 'プロデューサー！レッスン室に行こうよ！', text_cn: '制作人！我们去练习室吧！' },
+    ],
+  });
+  const [r0, r1, r2] = proj.acts[0].rows;
+
+  // Empty non-dialogue row cannot be split
+  assert.throws(() => applyMutations(proj, [{ op: 'split', uid: r0.uid }]), /没有可拆分|无法拆行/);
+
+  // Newline-based split divides cleanly at the newline boundary
+  const { project: p1 } = applyMutations(proj, [{ op: 'split', uid: r1.uid }]);
+  assert.equal(p1.acts[0].rows[1].text, 'おはようございます！');
+  assert.equal(p1.acts[0].rows[2].text, '今日もいい天気ですね');
+  assert.equal(p1.acts[0].rows[1].text_cn, '早上好！');
+  assert.equal(p1.acts[0].rows[2].text_cn, '今天天气真好');
+
+  // Punctuation-based split divides cleanly after sentence boundary instead of mid-word
+  const { project: p2 } = applyMutations(proj, [{ op: 'split', uid: r2.uid }]);
+  assert.equal(p2.acts[0].rows[2].text, 'プロデューサー！');
+  assert.equal(p2.acts[0].rows[3].text, 'レッスン室に行こうよ！');
+
+  // stripCnNewlines collapses multiline CN text into clean single lines
+  const cleaned = stripCnNewlines(proj);
+  assert.equal(cleaned.changedCount, 1);
+  assert.equal(cleaned.project.acts[0].rows[1].text_cn, '早上好！ 今天天气真好');
+});
+
+test('Flexible asset mounts auto-discover nested roots (downloads/assets) and resolve loose bucket aliases & multi-ext files', async () => {
+  const { mkdir, writeFile } = await import('node:fs/promises');
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), 'sc-studio-flex-'));
+  try {
+    const dumpParent = path.join(tmpDir, 'my_enza_dump');
+    const nestedDownloads = path.join(dumpParent, 'downloads');
+    const loosePack = path.join(tmpDir, 'loose_pack');
+
+    // Nested downloads root with standard enza BG
+    await mkdir(path.join(nestedDownloads, 'images', 'event', 'bg'), { recursive: true });
+    await writeFile(path.join(nestedDownloads, 'images', 'event', 'bg', '00001.jpg'), Buffer.from('ffd8ffe000104a464946', 'hex'));
+
+    // Loose pack with shorthand folders (`bg/`, `bgm/`, `se/`, `fg/`, direct `characters/`) & alternative extensions
+    await mkdir(path.join(loosePack, 'bg'), { recursive: true });
+    await mkdir(path.join(loosePack, 'bgm'), { recursive: true });
+    await mkdir(path.join(loosePack, 'se'), { recursive: true });
+    await mkdir(path.join(loosePack, 'fg'), { recursive: true });
+    await mkdir(path.join(loosePack, 'characters', 'stand', '001'), { recursive: true });
+    await writeFile(path.join(loosePack, 'bg', 'custom_park.png'), Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'));
+    await writeFile(path.join(loosePack, 'bgm', 'cafe_theme.mp3'), Buffer.from('ID3mockmp3'));
+    await writeFile(path.join(loosePack, 'se', 'door_open.wav'), Buffer.from('RIFFmockwav'));
+    await writeFile(path.join(loosePack, 'fg', 'warm_glow.webp'), Buffer.from('RIFF0000WEBP'));
+    await writeFile(path.join(loosePack, 'characters', 'stand', '001', 'data.json'), JSON.stringify({ animations: { wait1: {} } }));
+
+    const expanded = expandAssetMounts([dumpParent, loosePack]);
+    assert.ok(expanded.includes(path.resolve(nestedDownloads)), 'must auto-discover nested downloads/ root');
+
+    const rt = createStudioRuntime({
+      dataDir: path.join(tmpDir, 'data'),
+      viewerDir: path.join(tmpDir, 'empty_viewer'),
+      extraAssets: [dumpParent, loosePack],
+    });
+    const basic = await rt.catalog.getBasicAssets();
+    assert.ok(basic.bg.includes('00001'), 'nested downloads BG discovered');
+    assert.ok(basic.bg.includes('custom_park'), 'loose bg/*.png discovered');
+    assert.ok(basic.bgm.includes('cafe_theme'), 'loose bgm/*.mp3 discovered');
+    assert.ok(basic.se.includes('door_open'), 'loose se/*.wav discovered');
+    assert.ok(basic.fg.includes('warm_glow'), 'loose fg/*.webp discovered');
+    assert.ok(await rt.catalog.hasAsset('spine', 'characters/stand/001'), 'direct characters/ Spine discovered');
+    assert.ok(basic.diagnostics && Array.isArray(basic.diagnostics.activeMounts), 'diagnostics exposed');
+
+    // Canonical Viewer paths resolve directly to loose/multi-ext files
+    const bgFile = await resolveMountedAssetFile(rt.mounts, 'images/event/bg/custom_park.jpg');
+    assert.ok(bgFile?.endsWith('custom_park.png'));
+    const bgmFile = await resolveMountedAssetFile(rt.mounts, 'sounds/bgm/cafe_theme.m4a');
+    assert.ok(bgmFile?.endsWith('cafe_theme.mp3'));
+    const seFile = await resolveMountedAssetFile(rt.mounts, 'sounds/se/event/door_open.m4a');
+    assert.ok(seFile?.endsWith('door_open.wav'));
+    const spineFile = await resolveMountedAssetFile(rt.mounts, 'spine/characters/stand/001/data.json');
+    assert.ok(spineFile?.endsWith(path.join('characters', 'stand', '001', 'data.json')));
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }

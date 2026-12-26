@@ -127,6 +127,7 @@ export function defaultMedia(overrides = {}) {
     voice: { ...(overrides?.voice || {}) },
     bgm: { ...(overrides?.bgm || {}) },
     se: { ...(overrides?.se || {}) },
+    bg: { ...(overrides?.bg || {}) },
   };
 }
 

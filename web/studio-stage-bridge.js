@@ -26,6 +26,13 @@
   let boundTapListeners = [];
   let activePopup = null;
   let popupSeq = 0;
+  let availableSpeakerIcons = { characters: new Set(), sub_characters: new Set() };
+
+  function hasAvailableIconUrl(url) {
+    const m = /\/images\/content\/(characters|sub_characters)\/icon_circle_l\/([^/.]+)\.png$/i.exec(String(url || ''));
+    if (!m) return true;
+    return availableSpeakerIcons[m[1]]?.has(m[2]) || false;
+  }
 
   function post(type, payload = {}) {
     if (window.parent && window.parent !== window) {
@@ -182,6 +189,8 @@
       app.renderer.backgroundColor = activeGreenScreen ? 0x00b140 : 0x000000;
     }
     if (!advPlayer) return;
+    if (advPlayer._bgLayer?.stageObj) advPlayer._bgLayer.stageObj.visible = !activeGreenScreen;
+    if (advPlayer._stillLayer?.stageObj) advPlayer._stillLayer.stageObj.visible = !activeGreenScreen;
     advPlayer._mainController.stageObj.visible = !activeUiHidden && mode === 'play';
     advPlayer._scenarioPlayer.stageObj.visible = !activeUiHidden;
     if (mode === 'scrub') {
@@ -433,8 +442,13 @@
     playStartFlatIndex = startFlatIndex;
 
     const converted = converter.convertResourcePaths(tracks);
+    for (let i = 0; i < converted.length; i += 1) {
+      if (converted[i].speakerIcon && !hasAvailableIconUrl(converted[i].speakerIcon)) {
+        delete converted[i].speakerIcon;
+      }
+    }
     const movieUrls = new Set(converted.flatMap(t => [t.movie, t.gameEventCommunicationMovie]).filter(Boolean));
-    const urls = converter.extractResourceList(converted).filter(u => !movieUrls.has(u));
+    const urls = converter.extractResourceList(converted).filter(u => !movieUrls.has(u) && hasAvailableIconUrl(u));
     await ensureLoaded(urls);
     if (myPlaySeq !== playSeq || mode !== 'play') return;
 
@@ -517,6 +531,19 @@
     try {
       const resp = await fetch('./config.json', { cache: 'no-cache' });
       if (resp.ok) volumeConfig = await resp.json();
+    } catch (_) {}
+
+    try {
+      const aResp = await fetch('/api/assets', { cache: 'no-cache' });
+      if (aResp.ok) {
+        const assets = await aResp.json();
+        if (assets?.speakerIcons) {
+          availableSpeakerIcons = {
+            characters: new Set(assets.speakerIcons.characters || []),
+            sub_characters: new Set(assets.speakerIcons.sub_characters || []),
+          };
+        }
+      }
     } catch (_) {}
 
     try { await loadScenarioFonts('cn'); } catch (_) {}

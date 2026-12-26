@@ -7,6 +7,7 @@ import {
   validateProject,
 } from './schema.mjs';
 import { flattenRows } from './scenario-model.mjs';
+import { resolveStudioBgPath } from './asset-catalog.mjs';
 
 const PRESERVED_CMDS = new Set(['on', 'off', 'pause', 'resume', 'fade_out', 'rect', 'circle']);
 
@@ -14,7 +15,7 @@ function isAssetCommand(val) {
   return typeof val === 'string' && PRESERVED_CMDS.has(val);
 }
 
-export async function lintProject(project, { catalog = null, audioIngest = null } = {}) {
+export async function lintProject(project, { catalog = null, audioIngest = null, dataDir = null } = {}) {
   const valid = validateProject(project);
   const flat = flattenRows(valid);
   const issues = [];
@@ -61,6 +62,16 @@ export async function lintProject(project, { catalog = null, audioIngest = null 
   const checkAsset = async (entry, kind, value, fieldLabel) => {
     if (!value || typeof value !== 'string' || isAssetCommand(value)) return;
     if (studioMediaPattern.test(value)) {
+      if (kind === 'bg') {
+        const baseData = dataDir || audioIngest?.dataDir;
+        if (baseData) {
+          const resolved = await resolveStudioBgPath(baseData, value);
+          if (!resolved) {
+            push('error', 'MISSING_MEDIA', entry, `找不到自制${fieldLabel}图片：${value}`, '重新上传背景图或切换其他背景');
+          }
+        }
+        return;
+      }
       if (audioIngest) {
         const resolved = await audioIngest.resolveMediaPath(kind, value);
         if (!resolved) {

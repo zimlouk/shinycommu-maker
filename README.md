@@ -6,7 +6,7 @@
 
 一款**尽可能还原 enza 原版コミュ体验**、且**原生内置 `stdio` MCP（AI Agent 协同友好）**的零依赖本地剧情制作工作台，内置基于 [**AsaHikari/ShinyScenarioViewer**](https://github.com/AsaHikari/ShinyScenarioViewer)（`AGPL-3.0-only`）的实机 PIXI 渲染与播放内核，单仓开箱一体化。
 
-> **免责与版权说明**：本仓库仅包含制作器与内置播放器代码及开源社区整理的中文音效检索索引（`core/data/se_neon_labels.json`），**不包含**任何《偶像大师 闪耀色彩》游戏版权素材（背景、立绘、字体、音频、Spine）；使用时请自行准备本地游戏素材目录并通过 `--assets` / `STUDIO_ASSETS` 挂载。
+> **免责与版权说明**：本仓库仅包含制作器与内置播放器代码及开源社区整理的中文检索索引（`core/data/{se_neon_labels,fg_labels,text_frame_labels}.json`），**不包含**任何《偶像大师 闪耀色彩》游戏版权素材（背景、立绘、字体、音频、Spine）；使用时请自行准备本地游戏素材目录并通过 `--assets` / `STUDIO_ASSETS` 挂载。
 
 ---
 
@@ -69,11 +69,50 @@ Windows 用户也可直接双击 `start-studio.bat` 启动，随后访问 `http:
 | 变量名 | 说明 | 默认值 |
 | :--- | :--- | :--- |
 | `STUDIO_PORT` | HTTP 服务端口 / MCP SSE 通知端口 | `18897` |
-| `STUDIO_ASSETS` | 本地游戏素材挂载目录（多路径用 `;` / `:` 分隔） | 空（同时自动扫描 `viewer/assets/`） |
+| `STUDIO_ASSETS` | 本地游戏素材挂载目录（多路径用 `;` / `:` 分隔） | 空（同时自动扫描 `viewer/assets/` 与 `viewer/downloads/`） |
 | `STUDIO_VIEWER` | 可选：覆写为外部 `ShinyScenarioViewer` 目录 | `./viewer`（内置） |
 | `STUDIO_DATA` | 工程、快照与自制音频数据目录 | `./.data` |
 | `STUDIO_FFMPEG` | 自定义 `ffmpeg` 可执行文件路径 | `ffmpeg` |
 | `STUDIO_PYTHON` | 自定义含 PyAV 的 Python 可执行文件路径 | 自动探测 |
+
+---
+
+## 本地素材准备与目录兼容规则
+
+制作器支持**多目录叠层挂载**与**宽松目录/后缀容错**，启动后可在页面右上角 **「工程设置 → 本地资源与挂载诊断」** 查看实际命中的目录、核心 UI 就绪状态与各类素材计数。
+
+### 1. 多目录挂载与自动向下探测
+- **挂载优先级**（同名资源先命中先生效）：
+  1. 启动参数 `--assets <目录>`（可传多个）或环境变量 `STUDIO_ASSETS`
+  2. 内置 `viewer/assets/` 与 `viewer/downloads/`
+- **嵌套根目录自动识别**：不必精确指到最内层——即使你把 `--assets` 指向上层目录，只要其下包含 `assets/`、`downloads/`、`assets/downloads/`、`public/assets/` 或 `resources/`，程序都会**自动展开并一并挂载**。
+- **分盘分目录拼装**：不同类别素材可分散在多个文件夹里（例如目录 A 放背景、目录 B 放 Spine、目录 C 放音乐），同时挂载后会自动合并去重；缺少某类可选素材（如圆头像、卡图、SE）不会报错，遇到 4KB 网页错误页伪装的坏图也会自动过滤。
+
+### 2. 标准 enza 路径与宽松别名 / 多后缀兼容
+
+| 素材类型 | 标准 enza / Viewer 相对路径（推荐） | 兼容的简写子目录别名 | 兼容的文件后缀 |
+| :--- | :--- | :--- | :--- |
+| **场景背景** | `images/event/bg/` | `event/bg/`、`bg/`、`backgrounds/` | `.jpg` / `.jpeg` / `.png` / `.webp` |
+| **前景 / 中景叠加层** | `images/event/fg/` | `event/fg/`、`fg/`、`overlays/` | `.png` / `.webp` / `.jpg` / `.jpeg` |
+| **会话框** | `images/event/text_frame/` | `event/text_frame/`、`text_frame/` | `.png` / `.webp` |
+| **静帧 / CG** | `images/event/still/` | `event/still/`、`still/` | `.jpg` / `.jpeg` / `.png` / `.webp` |
+| **配乐 BGM** | `sounds/bgm/` | `bgm/` | `.m4a` / `.mp3` / `.ogg` / `.wav` |
+| **音效 SE** | `sounds/se/event/` | `se/event/`、`se/` | `.m4a` / `.mp3` / `.ogg` / `.wav` |
+| **Spine 立绘** | `spine/{characters\|sub_characters\|idols\|support_idols}/{category}/{id}/data.json` | 省略 `spine/` 前缀直接放 `{characters\|...}/{category}/{id}/data.json` | 目录内含 `data.json` + `.atlas` + `.png` |
+| **头像 / 卡图** | `images/content/{characters\|sub_characters}/icon_circle_l/`、`images/content/{idols\|support_idols}/{icon\|card}/` | — | `.png` / `.jpg` / `.jpeg` / `.webp` |
+
+> **舞台渲染必需的基础 UI / 字体（建议保留标准路径）**：
+> - `images/ui/produce_event/parts_event.json`（及同名 `.png`）
+> - `images/ui/start_and_common/parts.json`、`images/ui/common/parts.json`（及同名 `.png`）
+> - `particles/common/tap_effect/{images.json,particle.json,feather.json}`（及对应贴图）
+> - `fonts/FOT-HummingPro-B.OTF`（日文字体）与 `fonts/FZFWQINGYINTIJWB.TTF`（中文字体，可选）
+> - `sounds/se/{003,004,227}.m4a`（点击与选项基础音效）
+
+### 3. 零目录门槛：网页端直接上传自制素材
+以下自制素材**完全不需要手动按目录摆放**，直接在网页内上传或拖放即可自动托管进 `.data/media/`，并在「保存并预览」与「打包独立 Viewer ZIP」时自动打包带走：
+- **自制场景背景**：在「选择场景背景」抽屉顶部上传本地 `JPG / PNG / WebP`；
+- **自制配音 / BGM / SE**：拖放到分镜卡或通过音频抽屉上传 `WAV / FLAC / MP3 / OGG / M4A`（自动转码为 `.m4a`）；
+- **自制开场章节弹窗小图**：在「工程设置 → 开场章节标题弹窗」上传任意方形 `PNG / JPG / WebP`。
 
 ---
 
@@ -127,7 +166,7 @@ shinycommu-maker/
 │   ├── linter.mjs           # 剧情静态体检
 │   ├── scpack-import.mjs    # 旧版 .scpack 无损导入
 │   ├── delivery.mjs         # Viewer 发布与独立 ZIP 打包
-│   └── data/                # 中文 SE 听音检索词典
+│   └── data/                # 中文 SE / 叠加层 / 会话框检索词典
 ├── web/                     # 零构建原生前端界面
 ├── viewer/                  # 内置 ShinyScenarioViewer 播放引擎（AGPL-3.0-only，不含游戏素材，详见 viewer/NOTICE.md）
 ├── docs/images/             # 实机宣传海报与界面截图

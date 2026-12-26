@@ -92,7 +92,8 @@ export function resolveSpeakerMeta(speaker, cast = []) {
 
 export function bgThumbUrl(bgId) {
   if (!bgId || bgId === 'off') return '';
-  return `/viewer/assets/images/event/bg/${encodeURIComponent(bgId)}.jpg`;
+  const encoded = String(bgId).split('/').map(encodeURIComponent).join('/');
+  return `/viewer/assets/images/event/bg/${encoded}.jpg`;
 }
 
 export function fgThumbUrl(fgId) {
@@ -224,6 +225,15 @@ export const api = {
       headers: {
         'Content-Type': 'application/octet-stream',
         'X-File-Name': encodeURIComponent(file.name || 'popup-icon.png'),
+      },
+      body: file,
+    }),
+  uploadBg: (projectId, file) =>
+    request(`/api/studio/projects/${encodeURIComponent(projectId)}/bg`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-File-Name': encodeURIComponent(file.name || 'custom-bg.jpg'),
       },
       body: file,
     }),

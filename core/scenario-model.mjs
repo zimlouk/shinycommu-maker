@@ -319,8 +319,36 @@ export function applyMutations(project, operations) {
         const row = loc.row;
         const ja = japanese(row);
         const cn = chinese(row);
-        const splitJaAt = Number.isInteger(op.atJa) ? op.atJa : Math.floor(ja.length / 2);
-        const splitCnAt = Number.isInteger(op.atCn) ? op.atCn : Math.floor(cn.length / 2);
+        if (!ja && !cn) {
+          throw new Error('当前行没有可拆分的台词内容（纯演出/停顿行无法拆行）');
+        }
+        const smartSplitPos = text => {
+          if (!text || text.length < 2) return text.length;
+          const mid = text.length / 2;
+          // 1. Prefer existing newline closest to midpoint
+          const nlMatches = [...text.matchAll(/\r?\n/g)];
+          if (nlMatches.length) {
+            nlMatches.sort((a, b) => Math.abs((a.index + a[0].length / 2) - mid) - Math.abs((b.index + b[0].length / 2) - mid));
+            return nlMatches[0].index + nlMatches[0][0].length;
+          }
+          // 2. Prefer sentence/clause punctuation within 22%..78% of text
+          const minIdx = Math.max(1, Math.floor(text.length * 0.22));
+          const maxIdx = Math.min(text.length - 1, Math.ceil(text.length * 0.78));
+          let best = -1;
+          let bestDist = Infinity;
+          for (let i = minIdx; i <= maxIdx; i += 1) {
+            if (/[。！？…、，,.!?]/.test(text[i])) {
+              const cut = i + 1;
+              if (cut >= text.length) continue;
+              const d = Math.abs(cut - mid);
+              if (d < bestDist) { bestDist = d; best = cut; }
+            }
+          }
+          if (best > 0) return best;
+          return Math.floor(text.length / 2);
+        };
+        const splitJaAt = Number.isInteger(op.atJa) ? op.atJa : smartSplitPos(ja);
+        const splitCnAt = Number.isInteger(op.atCn) ? op.atCn : smartSplitPos(cn);
         const firstJa = ja.slice(0, splitJaAt).trim();
         const secondJa = ja.slice(splitJaAt).trim();
         const firstCn = cn.slice(0, splitCnAt).trim();
@@ -395,10 +423,28 @@ export function stripTrailingPeriods(project, { actId = null, uids = null } = {}
   return { project: next, changedCount: changedUids.length, changedUids };
 }
 
+export function stripCnNewlines(project, { actId = null, uids = null } = {}) {
+  const next = structuredClone(validateProject(project));
+  const uidSet = Array.isArray(uids) ? new Set(uids) : null;
+  const changedUids = [];
+  for (const act of next.acts) {
+    if (actId && act.id !== actId) continue;
+    for (const row of act.rows) {
+      if (uidSet && !uidSet.has(row.uid)) continue;
+      if (typeof row.text_cn === 'string' && /[\r\n]/.test(row.text_cn)) {
+        row.text_cn = row.text_cn.replace(/[\r\n]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+        changedUids.push(row.uid);
+      }
+    }
+  }
+  return { project: next, changedCount: changedUids.length, changedUids };
+}
+
 export function syncAutoWaitTimes(project, { baseWaitMs = null } = {}) {
   const next = structuredClone(validateProject(project));
   const base = baseWaitMs ?? next.settings?.viewerAutoBaseWaitMs ?? VIEWER_AUTO_BASE_WAIT_MS;
   let updatedCount = 0;
+  let slotRowCount = 0;
   const drifts = [];
   let segTime = 0;
   let activeSeg = null;
@@ -419,6 +465,7 @@ export function syncAutoWaitTimes(project, { baseWaitMs = null } = {}) {
 
     if (dialogue(row)) {
       if (typeof studio.slotMs === 'number' && studio.slotMs > 0) {
+        slotRowCount += 1;
         const targetAuto = Math.max(1, Math.round(studio.slotMs) - base);
         if (row.autoWaitTime !== targetAuto) {
           row.autoWaitTime = targetAuto;
@@ -446,7 +493,7 @@ export function syncAutoWaitTimes(project, { baseWaitMs = null } = {}) {
   }
 
   const maxDriftMs = drifts.reduce((max, item) => Math.max(max, Math.abs(item.driftMs)), 0);
-  return { project: next, updatedCount, drifts, maxDriftMs };
+  return { project: next, updatedCount, slotRowCount, drifts, maxDriftMs };
 }
 
 function isCommand(val) {

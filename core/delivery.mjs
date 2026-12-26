@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { atomicWrite, jsonBytes } from './project-store.mjs';
+import { resolveMountedAssetFile, resolveStudioBgPath } from './asset-catalog.mjs';
 import { studioMediaPattern, validateViewerRows, viewerRows } from './schema.mjs';
 import { createZip } from './zip.mjs';
 
@@ -56,6 +57,22 @@ export async function packViewerEntries(project, { audioIngest, mounts = [], dat
   await collectKind('bgm', 'bgm');
   await collectKind('se', 'se');
 
+  // Include Studio-uploaded custom background images (`studio/<projectId>/<slug>`)
+  const customBgIds = new Set(
+    rows
+      .map(row => row.bg)
+      .filter(v => typeof v === 'string' && studioMediaPattern.test(v)),
+  );
+  for (const bgId of customBgIds) {
+    const targetName = `assets/images/event/bg/${bgId}.jpg`;
+    if (seenFiles.has(targetName)) continue;
+    const baseData = dataDir || audioIngest?.dataDir;
+    const resolved = await resolveStudioBgPath(baseData, bgId);
+    if (!resolved) throw new Error(`找不到工程自制背景图：${bgId}`);
+    seenFiles.add(targetName);
+    files.push({ name: targetName, data: await readFile(resolved) });
+  }
+
   // Include non-vanilla textFrame PNGs from extra asset mounts so standalone Viewer renders all 38 colors
   const extraFrameIds = new Set(
     rows
@@ -65,15 +82,10 @@ export async function packViewerEntries(project, { audioIngest, mounts = [], dat
   for (const frameId of extraFrameIds) {
     const targetName = `assets/images/event/text_frame/${frameId}.png`;
     if (seenFiles.has(targetName)) continue;
-    for (const mount of mounts) {
-      try {
-        const bytes = await readFile(path.join(mount, 'images/event/text_frame', `${frameId}.png`));
-        seenFiles.add(targetName);
-        files.push({ name: targetName, data: bytes });
-        break;
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-      }
+    const hit = await resolveMountedAssetFile(mounts, `images/event/text_frame/${frameId}.png`);
+    if (hit) {
+      seenFiles.add(targetName);
+      files.push({ name: targetName, data: await readFile(hit) });
     }
   }
 
@@ -86,15 +98,10 @@ export async function packViewerEntries(project, { audioIngest, mounts = [], dat
   for (const fgId of fgIds) {
     const targetName = `assets/images/event/fg/${fgId}.png`;
     if (seenFiles.has(targetName)) continue;
-    for (const mount of mounts) {
-      try {
-        const bytes = await readFile(path.join(mount, 'images/event/fg', `${fgId}.png`));
-        seenFiles.add(targetName);
-        files.push({ name: targetName, data: bytes });
-        break;
-      } catch (error) {
-        if (error.code !== 'ENOENT') throw error;
-      }
+    const hit = await resolveMountedAssetFile(mounts, `images/event/fg/${fgId}.png`);
+    if (hit) {
+      seenFiles.add(targetName);
+      files.push({ name: targetName, data: await readFile(hit) });
     }
   }
 

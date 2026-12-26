@@ -62,6 +62,7 @@ export function createRhythmView(ctx) {
     const bgmSegments = [];
     const rowBlocks = [];
     const cueMarkers = [];
+    const actStarts = new Map();
 
     let cursorMs = 0;
     let activeBgmSeg = null;
@@ -72,13 +73,14 @@ export function createRhythmView(ctx) {
     for (const entry of flat) {
       const row = entry.row;
       const studio = row._studio || {};
+      if (!actStarts.has(entry.actId)) actStarts.set(entry.actId, cursorMs);
 
       if (typeof row.bgm === 'string' && row.bgm && !['off', 'fade_out', 'pause', 'resume'].includes(row.bgm)) {
         if (activeBgmSeg) activeBgmSeg.endMs = Math.max(activeBgmSeg.endMs, cursorMs);
         const mediaInfo = project.media?.bgm?.[row.bgm];
         activeBgmSeg = {
           bgm: row.bgm,
-          title: mediaInfo?.title || row.bgm,
+          title: mediaInfo?.title || ctx.resolveAssetLabel?.('bgm', row.bgm) || row.bgm,
           once: row.bgmLoop === false,
           startMs: cursorMs,
           endMs: cursorMs + (mediaInfo?.durationMs || 8000),
@@ -97,8 +99,14 @@ export function createRhythmView(ctx) {
 
       if (row.bg || row.se || row.charLabel) {
         const parts = [];
-        if (row.bg) parts.push(`景:${row.bg}`);
-        if (row.se) parts.push(`音效:${project.media?.se?.[row.se]?.title || row.se}`);
+        if (row.bg) {
+          const bgName = row.bg === 'off' ? '黑屏' : (ctx.resolveAssetLabel?.('bg', row.bg) || row.bg);
+          parts.push(`景:${bgName.slice(0, 8)}`);
+        }
+        if (row.se) {
+          const seName = project.media?.se?.[row.se]?.title || ctx.resolveAssetLabel?.('se', row.se) || row.se;
+          parts.push(`音:${seName.slice(0, 8)}`);
+        }
         if (row.charLabel) {
           const castHit = (project.cast || []).find(c => c.charLabel === row.charLabel);
           const disp = castHit?.speaker || row.charLabel;
@@ -144,11 +152,14 @@ export function createRhythmView(ctx) {
       bgmSegments,
       rowBlocks,
       cueMarkers,
+      actStarts,
       maxDriftMs,
     };
   }
 
-  function render({ keepDom = false, scrollToSelected = false } = {}) {
+  let lastActStarts = new Map();
+
+  function render({ keepDom = false, scrollToSelected = false, smoothScroll = true } = {}) {
     if (root.hidden) return;
     const project = ctx.getProject();
     if (!project) return;
@@ -168,6 +179,7 @@ export function createRhythmView(ctx) {
     lastRenderedSig = sig;
 
     const tl = computeTimeline(project);
+    lastActStarts = tl.actStarts;
     const selectedUid = ctx.getSelectedUid();
     const selectedRow = ctx.getSelectedRow();
     const playingFlat = ctx.getPlayingFlatIndex();
@@ -179,13 +191,14 @@ export function createRhythmView(ctx) {
     header.className = 'rhythm-header';
     header.innerHTML = `
       <div class="rhythm-stats">
-        <span class="enza-capsule-tag">节拍与音频对齐轨</span>
+        <span class="enza-capsule-tag">全剧总轨</span>
         <span>总时长 ${formatMs(tl.totalMs)}</span>
         <span class="cue-tag ${tl.maxDriftMs > 5 ? 'err' : 'voice'}">
           ${tl.maxDriftMs > 5 ? `最大偏移 ${tl.maxDriftMs} ms` : '整轨偏移 0 ms'}
         </span>
       </div>
       <div class="dock-row-ops">
+        <span class="rhythm-nudge-label">当前行时长微调：</span>
         <button type="button" class="enza-btn compact" data-nudge="-100">-100ms</button>
         <button type="button" class="enza-btn compact" data-nudge="-50">-50ms</button>
         <button type="button" class="enza-btn compact" data-nudge="50">+50ms</button>
@@ -216,7 +229,7 @@ export function createRhythmView(ctx) {
     });
     header.querySelector('select').addEventListener('change', ev => {
       pxPerSec = Number(ev.target.value) || 42;
-      render();
+      render({ scrollToSelected: true, smoothScroll: false });
     });
     root.appendChild(header);
 
@@ -291,15 +304,16 @@ export function createRhythmView(ctx) {
       const meta = resolveSpeakerMeta(row.speaker, project.cast || []);
       const leftPx = (blk.startMs / 1000) * pxPerSec;
       const rawW = (blk.durMs / 1000) * pxPerSec - 2;
-      const maxNonOverlapW = nextBlk ? Math.max(6, ((nextBlk.startMs - blk.startMs) / 1000) * pxPerSec - 2) : Infinity;
-      const finalW = Math.max(6, Math.min(Math.max(26, rawW), maxNonOverlapW));
+      const nextSpanPx = nextBlk ? Math.max(3, ((nextBlk.startMs - blk.startMs) / 1000) * pxPerSec - 1) : Infinity;
+      const finalW = Math.min(Math.max(8, Math.min(Math.max(26, rawW), nextSpanPx)), nextSpanPx);
       const el = document.createElement('button');
       el.type = 'button';
       el.className = 'rhythm-block';
       el.dataset.uid = blk.entry.uid;
       el.dataset.flatIndex = String(blk.entry.flatIndex);
       el.dataset.lane = 'dlg';
-      if (finalW < 22) el.dataset.micro = 'true';
+      if (finalW < 18) el.dataset.micro = 'true';
+      else if (finalW < 38) el.dataset.compact = 'true';
       el.style.setProperty('--idol-color', meta.color);
       el.style.left = `${leftPx}px`;
       el.style.width = `${finalW}px`;
@@ -312,9 +326,11 @@ export function createRhythmView(ctx) {
         playingBlock = el;
       }
       if (Math.abs(blk.driftMs) > 5) el.dataset.drift = 'true';
-      const title = blk.isDialogue
-        ? `${blk.entry.flatIndex + 1}. ${japanese(row).slice(0, 18)}`
-        : `${blk.entry.flatIndex + 1}. ${row.waitTime ? `停${row.waitTime}ms` : '演出'}`;
+      const title = finalW < 38
+        ? `#${blk.entry.flatIndex + 1}`
+        : (blk.isDialogue
+          ? `${blk.entry.flatIndex + 1}. ${japanese(row).slice(0, 18)}`
+          : `${blk.entry.flatIndex + 1}. ${row.waitTime ? `停${row.waitTime}ms` : '演出'}`);
       const sub = blk.driftMs ? `${blk.durMs}ms (${blk.driftMs > 0 ? '+' : ''}${blk.driftMs}ms)` : `${blk.durMs}ms`;
       el.title = `#${blk.entry.flatIndex + 1} ${row.speaker || ''} ${japanese(row)}\n开始 ${formatMs(blk.startMs)} · 时长 ${blk.durMs}ms`;
       el.innerHTML = `<span class="rhythm-block-title">${escapeHtml(title)}</span><span class="rhythm-block-sub">${escapeHtml(sub)}</span>`;
@@ -325,22 +341,60 @@ export function createRhythmView(ctx) {
 
     const cueLane = document.createElement('div');
     cueLane.className = 'rhythm-lane lane-cue';
+    // Merge near-simultaneous cues within 180ms (e.g. exit + cut clusters), then pack across 2 sub-rows with exact non-overlapping caps
+    const mergedCues = [];
     for (const mk of tl.cueMarkers) {
-      const el = document.createElement('button');
-      el.type = 'button';
-      el.className = 'rhythm-block';
-      el.dataset.uid = mk.uid;
-      el.dataset.flatIndex = String(mk.flatIndex);
-      el.dataset.lane = 'cue';
-      el.style.left = `${(mk.timeMs / 1000) * pxPerSec}px`;
-      el.style.width = 'auto';
-      el.style.maxWidth = '130px';
-      el.style.padding = '1px 6px';
-      if (mk.uid === selectedUid) el.dataset.selected = 'true';
-      if (playingFlat === mk.flatIndex) el.dataset.playing = 'true';
-      el.innerHTML = `<span class="rhythm-block-title">${escapeHtml(mk.label)}</span>`;
-      el.addEventListener('click', () => ctx.selectRowByUid(mk.uid, { scroll: true }));
-      cueLane.appendChild(el);
+      const prev = mergedCues[mergedCues.length - 1];
+      if (prev && Math.abs(mk.timeMs - prev.timeMs) < 180) {
+        prev.label = `${prev.label} · ${mk.label}`;
+        prev.uids.push(mk.uid);
+        prev.flatIndices.push(mk.flatIndex);
+      } else {
+        mergedCues.push({
+          ...mk,
+          leftPx: (mk.timeMs / 1000) * pxPerSec,
+          uids: [mk.uid],
+          flatIndices: [mk.flatIndex],
+        });
+      }
+    }
+    const subRows = [[], []];
+    const rowRightEnd = [-999, -999];
+    for (const mk of mergedCues) {
+      const estW = Math.min(124, Math.max(40, mk.label.length * 10 + 16));
+      let slot = 0;
+      if (mk.leftPx < rowRightEnd[0] + 4) {
+        slot = mk.leftPx >= rowRightEnd[1] + 4 ? 1 : (rowRightEnd[0] <= rowRightEnd[1] ? 0 : 1);
+      }
+      rowRightEnd[slot] = Math.max(rowRightEnd[slot], mk.leftPx + estW);
+      subRows[slot].push(mk);
+    }
+    for (let slot = 0; slot < 2; slot += 1) {
+      const items = subRows[slot];
+      for (let j = 0; j < items.length; j += 1) {
+        const mk = items[j];
+        const nextMk = items[j + 1];
+        const availPx = nextMk ? Math.floor(nextMk.leftPx - mk.leftPx - 4) : 124;
+        const isDot = availPx < 24;
+        const el = document.createElement('button');
+        el.type = 'button';
+        el.className = 'rhythm-block cue-mini-block';
+        el.dataset.uid = mk.uid;
+        el.dataset.flatIndex = String(mk.flatIndex);
+        el.dataset.lane = 'cue';
+        el.dataset.row = String(slot);
+        if (isDot) el.dataset.dot = 'true';
+        el.style.left = `${mk.leftPx}px`;
+        if (!isDot) el.style.maxWidth = `${Math.min(124, availPx)}px`;
+        el.title = `#${mk.flatIndices.map(n => n + 1).join(',#')} ${mk.label} (${formatMs(mk.timeMs)})`;
+        if (mk.uids.includes(selectedUid)) el.dataset.selected = 'true';
+        if (playingFlat != null && mk.flatIndices.includes(playingFlat)) el.dataset.playing = 'true';
+        el.innerHTML = isDot
+          ? `<span class="rhythm-block-title">•</span>`
+          : `<span class="rhythm-block-title">${escapeHtml(mk.label)}</span>`;
+        el.addEventListener('click', () => ctx.selectRowByUid(mk.uid, { scroll: true }));
+        cueLane.appendChild(el);
+      }
     }
     tracks.appendChild(cueLane);
 
@@ -351,13 +405,23 @@ export function createRhythmView(ctx) {
       scroll.scrollLeft = lastScrollLeft;
     }
     if (scrollToSelected) {
-      ensureBlockVisible(scroll, playingBlock || selectedBlock, { smooth: isSameProject });
+      ensureBlockVisible(scroll, playingBlock || selectedBlock, { smooth: isSameProject && smoothScroll });
     }
+  }
+
+  function scrollToAct(actId) {
+    const scrollEl = root.querySelector('.rhythm-scroll');
+    const startMs = lastActStarts.get(actId);
+    if (!scrollEl || startMs == null) return;
+    const nextLeft = Math.max(0, Math.round((startMs / 1000) * pxPerSec) - 24);
+    if (typeof scrollEl.scrollTo === 'function') scrollEl.scrollTo({ left: nextLeft, behavior: 'smooth' });
+    else scrollEl.scrollLeft = nextLeft;
+    lastScrollLeft = nextLeft;
   }
 
   audition.subscribe(() => { if (!root.hidden) render({ keepDom: true }); });
 
-  return { render };
+  return { render, scrollToAct };
 }
 
 function escapeHtml(str) {

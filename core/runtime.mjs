@@ -2,7 +2,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ProjectStore } from './project-store.mjs';
 import { AudioIngest } from './audio-ingest.mjs';
-import { AssetCatalog } from './asset-catalog.mjs';
+import { AssetCatalog, expandAssetMounts } from './asset-catalog.mjs';
 import { lintProject } from './linter.mjs';
 import { importScpack } from './scpack-import.mjs';
 import { exportViewerZip, publishToViewer } from './delivery.mjs';
@@ -29,9 +29,16 @@ export function createStudioRuntime({
 } = {}) {
   const resolvedViewer = path.resolve(viewerDir);
   const viewerAssets = path.join(resolvedViewer, 'assets');
+  const viewerDownloads = path.join(resolvedViewer, 'downloads');
   const legacyViewerAssets = path.resolve(STUDIO_ROOT, '..', 'ShinyScenarioViewer-1.1', 'assets');
   const editorAssets = path.resolve(STUDIO_ROOT, '../../assets/enza-editor-assets/assets');
-  const mounts = [...new Set([...extraAssets.map(d => path.resolve(d)), viewerAssets, legacyViewerAssets, editorAssets])];
+  const mounts = expandAssetMounts([
+    ...extraAssets,
+    viewerAssets,
+    viewerDownloads,
+    legacyViewerAssets,
+    editorAssets,
+  ]);
 
   const store = new ProjectStore(dataDir);
   const audioIngest = new AudioIngest({ dataDir, ffmpegPath, pythonPath });
@@ -198,7 +205,7 @@ export function createStudioRuntime({
 
     async lint(projectOrId) {
       const project = typeof projectOrId === 'string' ? await store.loadProject(projectOrId) : projectOrId;
-      return lintProject(project, { catalog, audioIngest });
+      return lintProject(project, { catalog, audioIngest, dataDir: path.resolve(dataDir) });
     },
 
     stageStateAt(project, flatIndex) {

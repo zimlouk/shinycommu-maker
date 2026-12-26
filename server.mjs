@@ -6,6 +6,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { createStudioRuntime } from './core/runtime.mjs';
+import { isValidImageBuffer, resolveMountedAssetFile, resolveStudioBgPath } from './core/asset-catalog.mjs';
 import { ConflictError, NotFoundError, jsonBytes } from './core/project-store.mjs';
 import {
   projectIdPattern,
@@ -35,6 +36,9 @@ const MIME_TYPES = {
   '.otf': 'font/otf',
   '.ttf': 'font/ttf',
   '.m4a': 'audio/mp4',
+  '.mp3': 'audio/mpeg',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
   '.mp4': 'video/mp4',
   '.wav': 'audio/wav',
 };
@@ -217,10 +221,16 @@ export function createStudioServer(options = {}) {
       if (resolved && await serveFile(req, res, resolved)) return true;
     }
 
-    if (!/^(?:json|images|sounds|spine|fonts|particles|movies|thumbnail)\//.test(asset)) return false;
-    for (const mount of runtime.mounts) {
-      if (await serveFromRoot(req, res, mount, asset)) return true;
+    // Studio-managed custom background images (`studio/<projectId>/<slug>`)
+    const customBg = /^images\/event\/bg\/(studio\/[^/]+\/[^/]+)\.(?:jpg|jpeg|png|webp)$/.exec(asset);
+    if (customBg && studioMediaPattern.test(customBg[1])) {
+      const resolved = await resolveStudioBgPath(runtime.dataDir, customBg[1]);
+      if (resolved && await serveFile(req, res, resolved)) return true;
     }
+
+    if (!/^(?:json|images|sounds|spine|fonts|particles|movies|thumbnail)\//.test(asset)) return false;
+    const resolvedMountFile = await resolveMountedAssetFile(runtime.mounts, asset);
+    if (resolvedMountFile && await serveFile(req, res, resolvedMountFile)) return true;
     return false;
   }
 
@@ -412,7 +422,7 @@ export function createStudioServer(options = {}) {
       const extMatch = /\.(png|jpe?g|webp)$/i.exec(rawName);
       const ext = extMatch ? `.${extMatch[1].toLowerCase().replace('jpeg', 'jpg')}` : '.png';
       const buffer = await readBody(req, 8 * 1024 * 1024);
-      if (!buffer.length) return reply(res, 400, { error: '图片内容为空' });
+      if (!buffer.length || !isValidImageBuffer(buffer)) return reply(res, 400, { error: '请上传有效的 PNG / JPG / WebP 图片' });
       const slug = slugifyId(rawName, 'icon');
       const fileName = `${slug}${ext}`;
       const dir = path.join(runtime.dataDir, 'media', 'popup', projectId);
@@ -423,6 +433,32 @@ export function createStudioServer(options = {}) {
         ok: true,
         iconAsset,
         thumbUrl: `/viewer/assets/${iconAsset}`,
+        bytes: buffer.length,
+      });
+    }
+
+    // 7c. Upload custom scene background image (PNG / JPG / WEBP)
+    const customBgMatch = /^\/api\/studio\/projects\/([a-zA-Z0-9][a-zA-Z0-9_-]{1,63})\/bg$/.exec(pathname);
+    if (req.method === 'POST' && customBgMatch) {
+      const projectId = customBgMatch[1];
+      const rawName = decodeURIComponent(String(req.headers['x-file-name'] || 'custom-bg.jpg'));
+      const extMatch = /\.(png|jpe?g|webp)$/i.exec(rawName);
+      const ext = extMatch ? `.${extMatch[1].toLowerCase().replace('jpeg', 'jpg')}` : '.jpg';
+      const buffer = await readBody(req, 16 * 1024 * 1024);
+      if (!buffer.length || !isValidImageBuffer(buffer)) return reply(res, 400, { error: '请上传有效的 PNG / JPG / WebP 背景图片' });
+      const slug = slugifyId(rawName, 'bg');
+      const title = rawName.replace(/\.[^.]+$/, '') || slug;
+      const dir = path.join(runtime.dataDir, 'media', 'bg', projectId);
+      await mkdir(dir, { recursive: true });
+      await writeFile(path.join(dir, `${slug}${ext}`), buffer);
+      const id = `studio/${projectId}/${slug}`;
+      return reply(res, 201, {
+        ok: true,
+        id,
+        slug,
+        title,
+        ext,
+        thumbUrl: `/viewer/assets/images/event/bg/${id}.jpg`,
         bytes: buffer.length,
       });
     }

@@ -1,5 +1,162 @@
-import { readdir, readFile, stat, writeFile, mkdir } from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
+import { open, readdir, readFile, stat, writeFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
+
+export function isValidImageBuffer(buf) {
+  if (!buf || buf.length < 4) return false;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) return true;
+  // PNG: 89 50 4E 47
+  if (buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) return true;
+  // WebP: RIFF....WEBP
+  if (buf.length >= 12 && buf.toString('ascii', 0, 4) === 'RIFF' && buf.toString('ascii', 8, 12) === 'WEBP') return true;
+  return false;
+}
+
+export async function isValidImageFile(filePath) {
+  let fh = null;
+  try {
+    fh = await open(filePath, 'r');
+    const buf = Buffer.alloc(12);
+    const { bytesRead } = await fh.read(buf, 0, 12, 0);
+    return isValidImageBuffer(buf.subarray(0, bytesRead));
+  } catch {
+    return false;
+  } finally {
+    if (fh) await fh.close().catch(() => {});
+  }
+}
+
+const ASSET_ROOT_MARKERS = [
+  'images', 'sounds', 'spine', 'fonts', 'particles', 'movies', 'json',
+  'bg', 'backgrounds', 'fg', 'overlays', 'bgm', 'se', 'still', 'text_frame',
+  'characters', 'sub_characters', 'idols', 'support_idols',
+];
+
+const NESTED_MOUNT_CANDIDATES = [
+  'assets',
+  'downloads',
+  path.join('assets', 'downloads'),
+  path.join('public', 'assets'),
+  'resources',
+];
+
+function isDirSync(p) {
+  try { return statSync(p).isDirectory(); } catch { return false; }
+}
+
+function looksLikeAssetRootSync(dir) {
+  if (!isDirSync(dir)) return false;
+  return ASSET_ROOT_MARKERS.some(m => existsSync(path.join(dir, m)));
+}
+
+/**
+ * Expand user-provided or default asset roots so pointing `--assets` at a parent
+ * folder (containing `assets/`, `downloads/`, `assets/downloads/`, `public/assets/`,
+ * or `resources/`) works seamlessly alongside direct roots.
+ */
+export function expandAssetMounts(rawDirs = []) {
+  const out = [];
+  const seen = new Set();
+  const add = p => {
+    const abs = path.resolve(p);
+    const key = process.platform === 'win32' ? abs.toLowerCase() : abs;
+    if (!seen.has(key)) {
+      seen.add(key);
+      out.push(abs);
+    }
+  };
+  for (const raw of rawDirs) {
+    if (!raw) continue;
+    const abs = path.resolve(raw);
+    add(abs);
+    if (!isDirSync(abs)) continue;
+    for (const sub of NESTED_MOUNT_CANDIDATES) {
+      const nested = path.join(abs, sub);
+      if (looksLikeAssetRootSync(nested)) add(nested);
+    }
+  }
+  return out;
+}
+
+const BUCKET_PREFIX_ALIASES = [
+  { prefix: 'images/event/bg/', aliases: ['images/event/bg/', 'event/bg/', 'bg/', 'backgrounds/'], exts: ['.jpg', '.jpeg', '.png', '.webp'] },
+  { prefix: 'images/event/fg/', aliases: ['images/event/fg/', 'event/fg/', 'fg/', 'overlays/'], exts: ['.png', '.webp', '.jpg', '.jpeg'] },
+  { prefix: 'images/event/text_frame/', aliases: ['images/event/text_frame/', 'event/text_frame/', 'text_frame/'], exts: ['.png', '.webp'] },
+  { prefix: 'images/event/still/', aliases: ['images/event/still/', 'event/still/', 'still/'], exts: ['.jpg', '.jpeg', '.png', '.webp'] },
+  { prefix: 'sounds/bgm/', aliases: ['sounds/bgm/', 'bgm/'], exts: ['.m4a', '.mp3', '.ogg', '.wav'] },
+  { prefix: 'sounds/se/event/', aliases: ['sounds/se/event/', 'se/event/', 'se/'], exts: ['.m4a', '.mp3', '.ogg', '.wav'] },
+];
+
+const SPINE_DIRECT_RE = /^spine\/((?:idols|characters|sub_characters|support_idols|awake_idols|idol_evolution_skins)\/.+)$/;
+
+function isSafeAssetRelPath(rel) {
+  return typeof rel === 'string' && rel.length > 0 && rel.split('/').every(part => part && !part.startsWith('.') && !/[\\:\x00-\x1f]/.test(part));
+}
+
+/**
+ * Resolve a canonical Viewer asset path (e.g. `images/event/bg/00001.jpg`) across
+ * mounted asset roots, supporting both standard enza layout, loose bucket aliases
+ * (`bg/`, `bgm/`, `se/`, `fg/`, etc.), and flexible image/audio extensions.
+ */
+export async function resolveMountedAssetFile(mounts, canonicalRelPath) {
+  if (!isSafeAssetRelPath(canonicalRelPath)) return null;
+  const candidateRelPaths = [];
+  const seenRel = new Set();
+  const pushRel = rel => {
+    if (!seenRel.has(rel)) {
+      seenRel.add(rel);
+      candidateRelPaths.push(rel);
+    }
+  };
+
+  pushRel(canonicalRelPath);
+
+  const matchedBucket = BUCKET_PREFIX_ALIASES.find(b => canonicalRelPath.startsWith(b.prefix));
+  if (matchedBucket) {
+    const rest = canonicalRelPath.slice(matchedBucket.prefix.length);
+    const curExt = path.posix.extname(rest).toLowerCase();
+    const stem = curExt ? rest.slice(0, -curExt.length) : rest;
+    const extList = curExt ? [curExt, ...matchedBucket.exts.filter(e => e !== curExt)] : matchedBucket.exts;
+    for (const alias of matchedBucket.aliases) {
+      for (const ext of extList) {
+        pushRel(`${alias}${stem}${ext}`);
+      }
+    }
+  } else {
+    const spineMatch = SPINE_DIRECT_RE.exec(canonicalRelPath);
+    if (spineMatch) pushRel(spineMatch[1]);
+  }
+
+  for (const mount of mounts) {
+    for (const rel of candidateRelPaths) {
+      const full = path.join(mount, rel);
+      try {
+        const st = await stat(full);
+        if (st.isFile()) return full;
+      } catch { /* continue */ }
+    }
+  }
+  return null;
+}
+
+const STUDIO_BG_ID_RE = /^studio\/([a-zA-Z0-9][a-zA-Z0-9_-]{1,63})\/([a-zA-Z0-9][a-zA-Z0-9._-]{0,95})$/;
+
+export async function resolveStudioBgPath(dataDir, bgId) {
+  if (!dataDir || typeof bgId !== 'string') return null;
+  const m = STUDIO_BG_ID_RE.exec(bgId);
+  if (!m) return null;
+  const [, projectId, slug] = m;
+  const dir = path.join(dataDir, 'media', 'bg', projectId);
+  for (const ext of ['.jpg', '.jpeg', '.png', '.webp']) {
+    const candidate = path.join(dir, `${slug}${ext}`);
+    try {
+      const st = await stat(candidate);
+      if (st.isFile()) return candidate;
+    } catch { /* continue */ }
+  }
+  return null;
+}
 
 const SPINE_TYPES = ['idols', 'characters', 'sub_characters', 'support_idols', 'awake_idols', 'idol_evolution_skins'];
 const SUB_CHARACTER_NAMES = {
@@ -71,6 +228,19 @@ const CARD_ICON_GROUP_LABELS = {
   support_card: 'S 支援卡面',
   unit_logo: '组合 / 徽标',
 };
+
+const SPINE_GROUP_LABELS = {
+  casual: '私服 / 日常',
+  costume: '演出服',
+  summer: '夏服 / 泳装',
+  special: '特别衣装',
+  jersey: '运动 / 练习服',
+  sub: '事务所 / 配角',
+  cb: 'Q 版小人',
+  other: '其他立绘',
+};
+
+const SPINE_GROUP_ORDER = Object.keys(SPINE_GROUP_LABELS);
 
 const BG_CATEGORY_LABELS = {
   office: '283 事务所',
@@ -219,23 +389,39 @@ export class AssetCatalog {
     this._spineAnimCache.clear();
   }
 
-  async _scanFiles(relative, pattern) {
+  async _scanFiles(relatives, pattern) {
+    const dirs = Array.isArray(relatives) ? relatives : [relatives];
     const found = new Set();
     for (const mount of this.mounts) {
-      for (const entry of await safeEntries(path.join(mount, relative))) {
-        if (entry.isFile() && pattern.test(entry.name)) {
-          found.add(entry.name.replace(pattern, ''));
+      for (const relative of dirs) {
+        for (const entry of await safeEntries(path.join(mount, relative))) {
+          if (entry.isFile() && pattern.test(entry.name)) {
+            found.add(entry.name.replace(pattern, ''));
+          }
         }
       }
     }
     return [...found].sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
   }
 
-  async _scanFilesWithExt(relative, pattern) {
+  async _scanFilesWithExt(relative, pattern, { validateImage = false } = {}) {
     const found = new Map();
     for (const mount of this.mounts) {
-      for (const entry of await safeEntries(path.join(mount, relative))) {
-        if (entry.isFile() && pattern.test(entry.name)) {
+      const dir = path.join(mount, relative);
+      const entries = (await safeEntries(dir)).filter(e => e.isFile() && pattern.test(e.name));
+      if (!entries.length) continue;
+      if (validateImage) {
+        const checks = await Promise.all(entries.map(async entry => {
+          const id = entry.name.replace(pattern, '');
+          if (found.has(id)) return null;
+          const ok = await isValidImageFile(path.join(dir, entry.name));
+          return ok ? { id, fileName: entry.name, relPath: `${relative}/${entry.name}` } : null;
+        }));
+        for (const item of checks) {
+          if (item && !found.has(item.id)) found.set(item.id, item);
+        }
+      } else {
+        for (const entry of entries) {
           const id = entry.name.replace(pattern, '');
           if (!found.has(id)) {
             found.set(id, { id, fileName: entry.name, relPath: `${relative}/${entry.name}` });
@@ -258,17 +444,18 @@ export class AssetCatalog {
     const found = new Map();
     for (const mount of this.mounts) {
       for (const type of SPINE_TYPES) {
-        const root = path.join(mount, 'spine', type);
-        for (const category of await safeEntries(root)) {
-          if (!category.isDirectory()) continue;
-          for (const id of await safeEntries(path.join(root, category.name))) {
-            if (!id.isDirectory()) continue;
-            const file = path.join(root, category.name, id.name, 'data.json');
-            const st = await stat(file).catch(() => null);
-            if (!st?.isFile()) continue;
-            const key = `${type}/${category.name}/${id.name}`;
-            if (!found.has(key)) {
-              found.set(key, { key, type, category: category.name, id: id.name, dataPath: file });
+        for (const root of [path.join(mount, 'spine', type), path.join(mount, type)]) {
+          for (const category of await safeEntries(root)) {
+            if (!category.isDirectory()) continue;
+            for (const id of await safeEntries(path.join(root, category.name))) {
+              if (!id.isDirectory()) continue;
+              const file = path.join(root, category.name, id.name, 'data.json');
+              const st = await stat(file).catch(() => null);
+              if (!st?.isFile()) continue;
+              const key = `${type}/${category.name}/${id.name}`;
+              if (!found.has(key)) {
+                found.set(key, { key, type, category: category.name, id: id.name, dataPath: file });
+              }
             }
           }
         }
@@ -305,19 +492,19 @@ export class AssetCatalog {
       pIconFiles, sIconFiles, pCardFiles, sCardFiles, unitLogoFiles,
       charMap, semantics, seZh, neonSe, customSe, fgLabelsDoc, tfLabelsDoc, idolOutfits, animCombos,
     ] = await Promise.all([
-      this._scanFiles('images/event/bg', /\.jpg$/i),
-      this._scanFiles('sounds/bgm', /\.m4a$/i),
-      this._scanFiles('sounds/se/event', /\.m4a$/i),
-      this._scanFiles('images/event/fg', /\.png$/i),
-      this._scanFiles('images/event/still', /\.jpg$/i),
-      this._scanFiles('images/event/text_frame', /\.png$/i),
+      this._scanFiles(['images/event/bg', 'event/bg', 'bg', 'backgrounds'], /\.(?:jpg|jpeg|png|webp)$/i),
+      this._scanFiles(['sounds/bgm', 'bgm'], /\.(?:m4a|mp3|ogg|wav)$/i),
+      this._scanFiles(['sounds/se/event', 'se/event', 'se'], /\.(?:m4a|mp3|ogg|wav)$/i),
+      this._scanFiles(['images/event/fg', 'event/fg', 'fg', 'overlays'], /\.(?:png|webp|jpg|jpeg)$/i),
+      this._scanFiles(['images/event/still', 'event/still', 'still'], /\.(?:jpg|jpeg|png|webp)$/i),
+      this._scanFiles(['images/event/text_frame', 'event/text_frame', 'text_frame'], /\.(?:png|webp)$/i),
       this._scanFiles('images/content/characters/icon_circle_l', /\.png$/i),
       this._scanFiles('images/content/sub_characters/icon_circle_l', /\.png$/i),
-      this._scanFilesWithExt('images/content/idols/icon', /\.(?:png|jpg|jpeg|webp)$/i),
-      this._scanFilesWithExt('images/content/support_idols/icon', /\.(?:png|jpg|jpeg|webp)$/i),
-      this._scanFilesWithExt('images/content/idols/card', /\.(?:jpg|jpeg|png|webp)$/i),
-      this._scanFilesWithExt('images/content/support_idols/card', /\.(?:jpg|jpeg|png|webp)$/i),
-      this._scanFilesWithExt('images/content/unit/logo_official', /\.(?:png|jpg|jpeg|webp)$/i),
+      this._scanFilesWithExt('images/content/idols/icon', /\.(?:png|jpg|jpeg|webp)$/i, { validateImage: true }),
+      this._scanFilesWithExt('images/content/support_idols/icon', /\.(?:png|jpg|jpeg|webp)$/i, { validateImage: true }),
+      this._scanFilesWithExt('images/content/idols/card', /\.(?:jpg|jpeg|png|webp)$/i, { validateImage: true }),
+      this._scanFilesWithExt('images/content/support_idols/card', /\.(?:jpg|jpeg|png|webp)$/i, { validateImage: true }),
+      this._scanFilesWithExt('images/content/unit/logo_official', /\.(?:png|jpg|jpeg|webp)$/i, { validateImage: true }),
       this._scanCharacters(),
       this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/asset_semantics.json')) : null,
       this._findFirstJsonInMounts('sounds/se/index.zh-CN.json'),
@@ -340,6 +527,7 @@ export class AssetCatalog {
     const semBg = semantics?.bg || {};
     const bgItems = bgIds.map(id => {
       const meta = semBg[id];
+      const validVariants = (meta?.variants || []).filter(v => bgSet.has(v));
       return {
         id,
         zhLabel: meta?.zhLabel || `背景 ${id}`,
@@ -347,7 +535,18 @@ export class AssetCatalog {
         timeOfDay: meta?.timeOfDay || 'unknown',
         indoorOutdoor: meta?.indoorOutdoor || 'unknown',
         tags: meta?.tags || [],
-        variants: (meta?.variants || []).filter(v => bgSet.has(v)),
+        variants: validVariants,
+        variantMeta: validVariants.map(vid => {
+          const vm = semBg[vid];
+          const tod = vm?.timeOfDay || 'unknown';
+          const todLabel = tod !== 'unknown' ? (TOD_LABELS[tod] || '') : '';
+          return {
+            id: vid,
+            timeOfDay: tod,
+            todLabel,
+            zhLabel: vm?.zhLabel || `背景 ${vid}`,
+          };
+        }),
         usageCount: meta?.usageCount || 0,
         thumbUrl: `/viewer/assets/images/event/bg/${encodeURIComponent(id)}.jpg`,
       };
@@ -398,12 +597,12 @@ export class AssetCatalog {
         zhLabel = custom.label;
         category = custom.category || neon?.category || zh?.category || '人工修正';
         status = 'user_verified';
-        sourceLabel = '人工修正';
+        sourceLabel = '人工校对';
       } else if (neon?.label) {
         zhLabel = neon.label;
         category = neon.category || zh?.category || '其他音效';
         status = 'neon_audio';
-        sourceLabel = 'Neon听音';
+        sourceLabel = 'AI 听音';
       } else if (zh?.label) {
         zhLabel = zh.label;
         category = zh.category || '未分类';
@@ -499,6 +698,8 @@ export class AssetCatalog {
     const spineItems = [...charMap.values()].map(ch => {
       const outfit = outfitByKey.get(ch.key);
       const fallbackName = SUB_CHARACTER_NAMES[ch.id] || ch.id;
+      const isCb = /^cb/i.test(ch.category || '');
+      const group = outfit?.group || (ch.type === 'sub_characters' ? 'sub' : (isCb ? 'cb' : 'other'));
       return {
         key: ch.key,
         type: ch.type,
@@ -506,7 +707,10 @@ export class AssetCatalog {
         id: ch.id,
         charKey: outfit?.charKey || (ch.type === 'sub_characters' ? ch.id : null),
         idolName: outfit?.idolName || fallbackName,
-        group: outfit?.group || (ch.type === 'sub_characters' ? 'sub' : 'other'),
+        idolCharId: outfit?.idolCharId || (ch.type === 'sub_characters' ? ch.id : null),
+        group,
+        groupLabel: SPINE_GROUP_LABELS[group] || group,
+        isCb,
         label: outfit?.label || `${fallbackName} (${ch.category}/${ch.id})`,
         dataPath: ch.dataPath,
       };
@@ -526,6 +730,14 @@ export class AssetCatalog {
       }
       return m;
     };
+    const spineGroupCounts = countBy(spineItems, i => i.group);
+    const spineGroupMeta = [...spineGroupCounts.entries()]
+      .sort((a, b) => {
+        const ia = SPINE_GROUP_ORDER.indexOf(a[0]);
+        const ib = SPINE_GROUP_ORDER.indexOf(b[0]);
+        return (ia < 0 ? 999 : ia) - (ib < 0 ? 999 : ib) || b[1] - a[1];
+      })
+      .map(([id, count]) => ({ id, label: SPINE_GROUP_LABELS[id] || id, count }));
     const bgCatCounts = countBy(bgItems, i => i.category);
     const bgCategoryMeta = [...bgCatCounts.entries()]
       .sort((a, b) => {
@@ -612,6 +824,19 @@ export class AssetCatalog {
       .filter(k => fgCatCounts.has(k))
       .map(k => ({ id: k, label: FG_GROUP_LABELS[k], count: fgCatCounts.get(k) }));
 
+    const activeMounts = this.mounts.filter(m => isDirSync(m));
+    const coreChecks = [
+      { key: 'uiParts', label: '剧情 UI 图集 (images/ui/produce_event/parts_event.json)', rel: 'images/ui/produce_event/parts_event.json' },
+      { key: 'uiCommon', label: '通用 UI 图集 (images/ui/start_and_common/parts.json)', rel: 'images/ui/start_and_common/parts.json' },
+      { key: 'fonts', label: '原版字体 (fonts/FOT-HummingPro-B.OTF)', rel: 'fonts/FOT-HummingPro-B.OTF' },
+      { key: 'tapEffect', label: '点击羽毛特效 (particles/common/tap_effect/images.json)', rel: 'particles/common/tap_effect/images.json' },
+    ];
+    const missingCore = [];
+    for (const chk of coreChecks) {
+      const hit = await resolveMountedAssetFile(this.mounts, chk.rel);
+      if (!hit) missingCore.push(chk.label);
+    }
+
     return {
       bgIds, bgSet, bgItems,
       bgmIds, bgmSet, bgmItems,
@@ -621,7 +846,7 @@ export class AssetCatalog {
       stillIds, stillSet,
       textFrameIds, textFrameSet, textFrameItems,
       speakerIcons: { characters: charIcons, sub_characters: subIcons },
-      charMap, spineItems, idolList,
+      charMap, spineItems, spineGroupMeta, idolList,
       combosByCharKey, combosByCharId,
       bgCategories: bgCategoryMeta.map(x => x.id),
       bgCategoryMeta,
@@ -630,6 +855,20 @@ export class AssetCatalog {
       seCategoryMeta,
       bgmEmotions: bgmEmotionMeta.map(x => x.id),
       bgmEmotionMeta,
+      diagnostics: {
+        activeMounts,
+        coreReady: missingCore.length === 0,
+        missingCore,
+        counts: {
+          bg: bgIds.length,
+          spine: spineItems.length,
+          bgm: bgmIds.length,
+          se: seIds.length,
+          fg: fgIds.length,
+          textFrame: textFrameIds.length,
+          cardIcon: cardIconItems.length,
+        },
+      },
     };
   }
 
@@ -646,12 +885,14 @@ export class AssetCatalog {
       labels: {
         bg: Object.fromEntries(idx.bgItems.map(x => [x.id, x.zhLabel])),
         bgm: Object.fromEntries(idx.bgmItems.map(x => [x.id, x.zhLabel])),
+        se: Object.fromEntries(idx.seItems.map(x => [x.id, x.zhLabel])),
         fg: Object.fromEntries(idx.fgItems.map(x => [x.id, x.shortLabel || x.zhLabel])),
         textFrame: Object.fromEntries(idx.textFrameItems.map(x => [x.id, x.shortLabel || x.label])),
       },
       characters: idx.spineItems.map(({ type, category, id, key, idolName, label, group }) => ({
         type, category, id, key, idolName, label, group,
       })),
+      diagnostics: idx.diagnostics,
       meta: {
         bgCount: idx.bgIds.length,
         bgmCount: idx.bgmIds.length,
@@ -694,22 +935,38 @@ export class AssetCatalog {
 
     if (type === 'bg') {
       const normTod = timeOfDay === 'evening' ? 'sunset' : timeOfDay;
+      const custom = Object.entries(project?.media?.bg || {}).map(([id, info]) => ({
+        id,
+        zhLabel: info?.title || id,
+        category: 'custom',
+        timeOfDay: 'unknown',
+        tags: ['自定义', '工程背景', '上传'],
+        variants: [],
+        variantMeta: [],
+        usageCount: 999999,
+        custom: true,
+        thumbUrl: `/viewer/assets/images/event/bg/${id.split('/').map(encodeURIComponent).join('/')}.jpg`,
+      }));
+      const pool = [...custom, ...idx.bgItems];
       const scored = [];
-      for (const item of idx.bgItems) {
+      for (const item of pool) {
         if (category && category !== 'all' && item.category !== category) continue;
         if (normTod && normTod !== 'all' && item.timeOfDay !== normTod) continue;
-        const catZh = BG_CATEGORY_LABELS[item.category] || '';
+        const catZh = item.custom ? '工程自制' : (BG_CATEGORY_LABELS[item.category] || '');
         const todZh = TOD_LABELS[item.timeOfDay] || '';
         const s = matchScore(tokens, [item.id, item.zhLabel, item.category, catZh, item.timeOfDay, todZh, ...item.tags]);
-        if (s > 0) scored.push({ item, score: s * 100000 + item.usageCount });
+        if (s > 0) scored.push({ item, score: (item.custom ? 1e9 : 0) + s * 100000 + item.usageCount });
       }
       scored.sort((a, b) => b.score - a.score);
+      const categoryMeta = custom.length
+        ? [{ id: 'custom', label: '工程自制', count: custom.length }, ...idx.bgCategoryMeta]
+        : idx.bgCategoryMeta;
       return {
         type: 'bg',
         total: scored.length,
-        totalAll: idx.bgItems.length,
-        categories: idx.bgCategories,
-        categoryMeta: idx.bgCategoryMeta,
+        totalAll: pool.length,
+        categories: custom.length ? ['custom', ...idx.bgCategories] : idx.bgCategories,
+        categoryMeta,
         timeOfDayMeta: idx.bgTodMeta,
         items: scored.slice(start, start + max).map(x => x.item),
       };
@@ -746,7 +1003,10 @@ export class AssetCatalog {
         totalAll: pool.length,
         emotions: idx.bgmEmotions,
         emotionMeta,
-        items: scored.slice(start, start + max).map(x => x.item),
+        items: scored.slice(start, start + max).map(x => ({
+          ...x.item,
+          emotionLabel: BGM_EMOTION_LABELS[x.item.emotion] || (x.item.emotion && x.item.emotion !== 'unknown' ? x.item.emotion : ''),
+        })),
       };
     }
 
@@ -791,29 +1051,52 @@ export class AssetCatalog {
     if (type === 'spine') {
       const scored = [];
       const charFilter = String(character || '').trim().toLowerCase();
+      const charIconSet = new Set(idx.speakerIcons?.characters || []);
+      const subIconSet = new Set(idx.speakerIcons?.sub_characters || []);
       for (const item of idx.spineItems) {
         if (category && category !== 'all' && item.group !== category && item.type !== category) continue;
         if (charFilter && !`${item.charKey || ''} ${item.idolName} ${item.id}`.toLowerCase().includes(charFilter)) continue;
-        const s = matchScore(tokens, [item.key, item.idolName, item.charKey, item.label, item.group, item.id]);
+        const s = matchScore(tokens, [item.key, item.idolName, item.charKey, item.label, item.group, item.groupLabel, item.id]);
         if (s > 0) {
-          const priority = item.type === 'characters' || item.type === 'sub_characters' ? 10 : 1;
-          scored.push({ item, score: s * 100 + priority });
+          // Prioritize named idols over unnamed numeric NPC IDs (e.g. 803/804), and standing sprites over Q-chibi
+          const isNamed = !/^\d+$/.test(String(item.idolName || '').trim()) && item.idolName !== item.id;
+          const namedPriority = isNamed ? 200 : -200;
+          const catPriority = item.isCb ? -50
+            : (item.category === 'stand' ? 40
+              : (item.category === 'stand_costume' ? 30
+                : (item.category === 'stand_jersey' ? 20 : 10)));
+          const typePriority = item.type === 'characters' || item.type === 'sub_characters' ? 12 : 4;
+          scored.push({ item, score: s * 1000 + namedPriority * 10 + catPriority * 10 + typePriority });
         }
       }
-      scored.sort((a, b) => b.score - a.score || a.item.key.localeCompare(b.item.key));
+      scored.sort((a, b) => b.score - a.score || a.item.idolName.localeCompare(b.item.idolName, 'zh') || a.item.key.localeCompare(b.item.key));
       return {
         type: 'spine',
         total: scored.length,
-        items: scored.slice(start, start + max).map(({ item }) => ({
-          key: item.key,
-          type: item.type,
-          category: item.category,
-          id: item.id,
-          charKey: item.charKey,
-          idolName: item.idolName,
-          group: item.group,
-          label: item.label,
-        })),
+        totalAll: idx.spineItems.length,
+        groupMeta: idx.spineGroupMeta,
+        items: scored.slice(start, start + max).map(({ item }) => {
+          const cid = String(item.idolCharId || item.id || '').replace(/^091$/, '901').replace(/^ceo$/, '902');
+          const isSub = item.type === 'sub_characters' || cid === '901' || cid === '902';
+          const padCid = isSub ? cid : cid.padStart(3, '0');
+          const iconUrl = isSub
+            ? (subIconSet.has(padCid) ? `/viewer/assets/images/content/sub_characters/icon_circle_l/${padCid}.png` : null)
+            : (charIconSet.has(padCid) ? `/viewer/assets/images/content/characters/icon_circle_l/${padCid}.png` : null);
+          return {
+            key: item.key,
+            type: item.type,
+            category: item.category,
+            id: item.id,
+            charKey: item.charKey,
+            idolCharId: item.idolCharId || null,
+            idolName: item.idolName,
+            group: item.group,
+            groupLabel: item.groupLabel,
+            isCb: item.isCb,
+            iconUrl,
+            label: item.label,
+          };
+        }),
       };
     }
 
