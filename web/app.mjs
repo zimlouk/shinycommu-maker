@@ -826,7 +826,7 @@ btnUndo.addEventListener('click', () => {
   state.selectedUid = prev.selectedUid;
   state.activeActId = prev.activeActId;
   syncDirtyState();
-  renderAll({ scrubImmediate: true });
+  renderAll({ scrubImmediate: true, scrollToSelected: true, smoothScroll: false });
   scheduleLint();
 });
 
@@ -838,7 +838,7 @@ btnRedo.addEventListener('click', () => {
   state.selectedUid = next.selectedUid;
   state.activeActId = next.activeActId;
   syncDirtyState();
-  renderAll({ scrubImmediate: true });
+  renderAll({ scrubImmediate: true, scrollToSelected: true, smoothScroll: false });
   scheduleLint();
 });
 

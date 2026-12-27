@@ -20,6 +20,35 @@ const SNAPSHOT_AUTHOR_LABELS = {
   api: '外部接口',
 };
 
+const LINT_CODE_LABELS = {
+  EMPTY_PROJECT: '空工程',
+  DUPLICATE_LABEL: '锚点重名',
+  MISSING_NEXT_LABEL: '跳转锚点缺失',
+  SELECT_WITHOUT_TARGET: '选项未设跳转',
+  MISSING_MEDIA: '缺少自制媒体',
+  MISSING_ASSET: '缺少游戏素材',
+  MISSING_SPINE: '缺少立绘资源',
+  AUTO_WAIT_OUT_OF_SYNC: '自动计时未同步',
+  SLOT_TIMING_DRIFT: '整轨节拍偏移',
+  TRAILING_PERIOD: '日文句尾句号',
+  TEXT_CN_MULTILINE: '中文含手动换行',
+  EXIT_BG_SPLIT_RESIDUAL: '退场换景残影风险',
+  RELAY_ANIM_IN_ANIM1: '中继动作循环风险',
+  SINGLE_ANIM_LOOP_ON: '单次动作未关循环',
+  POST_SINGLE_ANIM_LIP_RISK: '单次动作后口型风险',
+};
+
+function pickOpenStagePosition(project, flatIndex, targetCharLabel, existingRowPos) {
+  if (existingRowPos && typeof existingRowPos.x === 'number') return existingRowPos;
+  const st = project ? computeStageStateAt(project, flatIndex) : null;
+  const others = (st?.activeCharacters || []).filter(c => c.charLabel !== targetCharLabel);
+  if (!others.length) return { x: 568, y: 640, order: 0 };
+  const occupiedXs = others.map(c => c.charPosition?.x ?? 568);
+  const candidates = occupiedXs.some(x => x <= 568) ? [788, 348, 852, 284, 568] : [348, 788, 284, 852, 568];
+  const openX = candidates.find(x => occupiedXs.every(ox => Math.abs(ox - x) >= 160)) ?? 788;
+  return { x: openX, y: 640, order: 0 };
+}
+
 export function createDrawers(ctx) {
   const backdrop = document.getElementById('drawer-backdrop');
   const drawer = document.getElementById('drawer');
@@ -667,7 +696,7 @@ export function createDrawers(ctx) {
 
   // ── 3. Spine Character & Outfit Picker (283 Units + Idols + Outfit Groups + Single Atomic Undo) ──
   async function openSpinePicker() {
-    openDrawer('Spine 立绘', '选择角色立绘与服装', '先按组合或偶像筛选，再挑选服装分组；常规立绘优先于 Q 版排序');
+    openDrawer('Spine 立绘', '选择角色立绘与服装', '先按组合或偶像筛选，再挑选服装分组（仅展示剧情 ADV 立绘，已自动隐藏 Q 版小人）');
     const project = ctx.getProject();
     const PAGE_SIZE = 50;
     let query = '';
@@ -695,12 +724,14 @@ export function createDrawers(ctx) {
         if (curCharLabel === m.charLabel) b.dataset.active = 'true';
         b.textContent = `${m.speaker || m.charLabel} (${m.charId})`;
         b.addEventListener('click', () => {
+          const curProj = ctx.getProject();
+          const curPos = pickOpenStagePosition(curProj, ctx.getSelectedFlatIndex(), m.charLabel, ctx.getSelectedRow()?.charPosition);
           ctx.patchSelectedRow({
             charLabel: m.charLabel,
             charType: m.charType,
             charCategory: m.charCategory || 'stand',
             charId: m.charId,
-            charPosition: ctx.getSelectedRow()?.charPosition || { x: 568, y: 640, order: 0 },
+            charPosition: curPos,
           }, `切换角色 ${m.speaker || m.charLabel}`);
           closeDrawer();
         });
@@ -712,7 +743,7 @@ export function createDrawers(ctx) {
     const controls = document.createElement('div');
     controls.className = 'picker-controls';
     controls.innerHTML = `
-      <input type="search" placeholder="搜索偶像或服装，例如：真乃、にちか、叶月、社长、私服…">
+      <input type="search" placeholder="搜偶像或服装：真乃、にちか、叶月、私服…">
       <select aria-label="服装分组">
         <option value="all">全部服装分组</option>
       </select>
@@ -789,8 +820,7 @@ export function createDrawers(ctx) {
         b.type = 'button';
         b.className = 'picker-chip';
         b.setAttribute('aria-pressed', String(character === idol.id));
-        const dotColor = IDOL_COLORS[idol.id]
-          || (idol.id === 'hazuki' ? IDOL_COLORS['901'] : (idol.id === 'ceo' ? IDOL_COLORS['902'] : '#8f8699'));
+        const dotColor = IDOL_COLORS[idol.id] || '#8f8699';
         b.innerHTML = `<span class="chip-dot" style="background:${dotColor}"></span><span>${escapeHtml(idol.name)}</span><span class="chip-cnt">${idol.count}</span>`;
         b.addEventListener('click', () => {
           character = character === idol.id ? 'all' : idol.id;
@@ -866,23 +896,26 @@ export function createDrawers(ctx) {
           if (curRow && curRow.charId === item.id && (curRow.charCategory || 'stand') === item.category) {
             el.dataset.active = 'true';
           }
-          const cbBadge = item.isCb ? `<span class="se-source-tag" data-src="unclassified">Q版</span>` : '';
           const colorKey = String(item.idolCharId || item.id || '').padStart(3, '0');
-          const idolColor = IDOL_COLORS[colorKey] || IDOL_COLORS[item.id] || '#8f8699';
+          const idolColor = IDOL_COLORS[item.idolFilterId] || IDOL_COLORS[colorKey] || IDOL_COLORS[item.id] || '#8f8699';
           const avatarHtml = item.iconUrl
             ? `<img class="log-avatar" src="${item.iconUrl}" alt="" loading="lazy" style="border-color:${idolColor}">`
             : `<span class="log-avatar-badge" style="border-color:${idolColor}">${escapeHtml((item.idolName || item.id).slice(0, 1))}</span>`;
+          const titleText = item.label && item.label !== item.idolName
+            ? `${item.idolName} — ${item.label}`
+            : (item.idolName || item.label);
           el.innerHTML = `
             ${avatarHtml}
             <div class="asset-item-main">
-              <div class="asset-item-title">${escapeHtml(item.idolName)} — ${escapeHtml(item.label)}${cbBadge}</div>
+              <div class="asset-item-title">${escapeHtml(titleText)}</div>
               <div class="asset-item-sub">${escapeHtml(item.groupLabel || item.group)} · ${escapeHtml(item.key)}</div>
             </div>
             <button type="button" class="enza-btn-pink compact">使用此立绘</button>
           `;
           el.querySelector('button').addEventListener('click', () => {
             const charLabel = item.charKey || item.id;
-            const curPos = ctx.getSelectedRow()?.charPosition || { x: 568, y: 640, order: 0 };
+            const curProj = ctx.getProject();
+            const curPos = pickOpenStagePosition(curProj, ctx.getSelectedFlatIndex(), charLabel, ctx.getSelectedRow()?.charPosition);
             ctx.applySpineSelection({
               charLabel,
               charType: item.type,
@@ -1215,14 +1248,15 @@ export function createDrawers(ctx) {
           card.className = 'bg-card';
           card.dataset.fgId = item.id;
           if (activeId === item.id) card.dataset.active = 'true';
+          const cleanTitle = String(item.zhLabel || item.id).replace(/^\d{4,6}\s+/, '').trim() || item.id;
           card.innerHTML = `
             <div class="fg-preview-stack">
               <img class="fg-bg-img" src="${previewBackdrop}" alt="" loading="lazy">
-              <img class="fg-layer-img" src="${fgThumbUrl(item.id)}" alt="${escapeHtml(item.zhLabel)}" loading="lazy">
+              <img class="fg-layer-img" src="${fgThumbUrl(item.id)}" alt="${escapeHtml(cleanTitle)}" loading="lazy">
             </div>
             <div class="bg-card-meta">
-              <span class="bg-card-title">${escapeHtml(item.zhLabel)}</span>
-              <span class="bg-card-sub">${escapeHtml(item.desc)}</span>
+              <span class="bg-card-title" title="${escapeHtml(item.zhLabel)}">${escapeHtml(cleanTitle)}</span>
+              <span class="bg-card-sub">${escapeHtml(item.id)} · ${escapeHtml(item.desc)}</span>
             </div>
           `;
           card.addEventListener('click', () => {
@@ -1678,7 +1712,7 @@ export function createDrawers(ctx) {
         <div style="display:flex;align-items:center;gap:6px">
           <span class="cue-tag ${iss.severity === 'error' ? 'err' : 'warn'}">${iss.severity === 'error' ? '错误' : '警告'}</span>
           <strong>${iss.flatIndex != null ? `第 ${iss.flatIndex + 1} 行` : '全剧'}</strong>
-          <span style="font-size:11px;color:var(--enza-ink-muted)">${escapeHtml(iss.code)}</span>
+          <span style="font-size:11px;color:var(--enza-ink-muted)">${escapeHtml(LINT_CODE_LABELS[iss.code] || iss.code)}</span>
         </div>
         <div>${escapeHtml(iss.message)}</div>
         ${iss.hint ? `<div style="font-size:11px;color:var(--enza-ink-muted)">建议：${escapeHtml(iss.hint)}</div>` : ''}

@@ -150,9 +150,15 @@ test('HTTP API: CRUD, revision conflict, SSE notifications, search, and studioPr
       assert.ok(Array.isArray(spineRes.groupMeta) && spineRes.groupMeta.length > 0, 'spine must expose real groupMeta');
       assert.ok(Array.isArray(spineRes.unitMeta) && spineRes.unitMeta.length >= 8, 'spine must expose 283 unitMeta');
       assert.ok(Array.isArray(spineRes.idolMeta) && spineRes.idolMeta.length >= 28, 'spine must expose idolMeta');
-      assert.ok(!spineRes.items[0]?.isCb, 'spine default sort must place standing sprites before Q-chibi');
+      assert.ok(!spineRes.groupMeta.some(g => g.id === 'cb'), 'spine picker must exclude Q-chibi group');
+      assert.ok(spineRes.items.every(i => !i.isCb && !/^cb(?:_|$)|^picture_motion$/i.test(i.category)), 'spine picker must exclude Q-chibi & picture_motion');
       const nichikaSpine = await (await fetch(`${baseUrl}/api/assets/search?type=spine&unit=shhis&character=024&limit=10`)).json();
       assert.ok(nichikaSpine.total > 0 && nichikaSpine.items.every(i => i.idolFilterId === '024'), 'spine unit+character filter must return only Nichika');
+      const collabSpine = await (await fetch(`${baseUrl}/api/assets/search?type=spine&unit=collab&limit=50`)).json();
+      if (collabSpine.total > 0) {
+        assert.ok(collabSpine.items.some(i => i.idolFilterId === '801' && i.idolName === '星野ルビー' && i.charKey === 'ruby'), '801 must be 星野ルビー, never 制作人');
+        assert.ok(collabSpine.items.some(i => i.idolFilterId === '802' && i.idolName === '有馬かな' && i.charKey === 'kana'), '802 must be 有馬かな, never 天井社长');
+      }
       const fgCam = await (await fetch(`${baseUrl}/api/assets/search?type=fg&query=${encodeURIComponent('摄像机')}&limit=5`)).json();
       assert.ok(fgCam.items.some(i => i.id === '001741'), 'fg visual catalog must label 001741 as camcorder');
       assert.ok(Array.isArray(fgCam.categoryMeta) && fgCam.categoryMeta.length >= 5, 'fg must expose visual categoryMeta');

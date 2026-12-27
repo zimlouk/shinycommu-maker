@@ -161,11 +161,30 @@ export async function resolveStudioBgPath(dataDir, bgId) {
 const SPINE_TYPES = ['idols', 'characters', 'sub_characters', 'support_idols', 'awake_idols', 'idol_evolution_skins'];
 const SUB_CHARACTER_NAMES = {
   ceo: '天井努（社长）',
-  hazuki: '七草叶月',
-  '091': '七草叶月',
-  '901': '七草叶月',
-  '802': '天井努（社长）',
+  producer: 'プロデューサー（制作人）',
+  hazuki: '七草はづき',
+  '091': '七草はづき',
+  '901': '七草はづき',
   '902': '天井努（社长）',
+  luca: '斑鳩ルカ（旧版常规立绘）',
+  luca_costume: '斑鳩ルカ（旧版演出服）',
+  staff: '工作人员（剪影）',
+  staff_swimsuit: '海边工作人员',
+  boy: '少年（路人）',
+  girl: '少女（路人）',
+  girl2: '少女 2（路人）',
+  man: '男性（路人）',
+  woman: '女性（路人）',
+  oldman: '长者（路人）',
+  suitman: '西装男子（路人）',
+  security: '保安（路人）',
+};
+
+const COLLAB_CHAR_META = {
+  '801': { name: '星野ルビー', charKey: 'ruby', aliases: ['星野露比', '露比', 'ruby', 'hoshino', '我推的孩子', '推しの子', '联动'] },
+  '802': { name: '有馬かな', charKey: 'kana', aliases: ['有马加奈', '有马佳奈', '加奈', 'kana', 'arima', '我推的孩子', '推しの子', '联动'] },
+  '803': { name: 'MEMちょ', charKey: 'memcho', aliases: ['mem啾', 'mem', 'memcho', '我推的孩子', '推しの子', '联动'] },
+  '804': { name: '黒川あかね', charKey: 'akane', aliases: ['黑川茜', '茜', 'akane', 'kurokawa', '我推的孩子', '推しの子', '联动'] },
 };
 
 const IDOL_UNITS = [
@@ -177,7 +196,8 @@ const IDOL_UNITS = [
   { id: 'noctchill', label: 'noctchill', shortLabel: 'ノクチル', members: ['020', '021', '022', '023'] },
   { id: 'shhis', label: 'SHHis', shortLabel: 'シーズ', members: ['024', '025'] },
   { id: 'cometik', label: 'CoMETIK', shortLabel: 'コメティック', members: ['026', '027', '028'] },
-  { id: 'staff', label: '283 事务所 / 配角', shortLabel: '事务所', members: ['hazuki', 'ceo', 'other_sub'] },
+  { id: 'collab', label: '【推しの子】联动角色', shortLabel: '联动', members: ['801', '802', '803', '804'] },
+  { id: 'staff', label: '283 事务所 / 配角', shortLabel: '事务所', members: ['hazuki', 'ceo', 'producer', 'other_sub'] },
 ];
 
 const UNIT_BY_IDOL_ID = new Map();
@@ -191,17 +211,34 @@ for (const u of IDOL_UNITS) {
   for (const m of u.members) IDOL_ORDER_INDEX.set(m, _idolOrd++);
 }
 
+function isExcludedPickerSpineCategory(category) {
+  return /^(?:cb(?:_|$)|picture_motion$)/i.test(String(category || ''));
+}
+
 function inferSpineIdolId(ch, outfit) {
+  const idStr = String(ch.id || '').toLowerCase();
+  if (ch.type === 'sub_characters') {
+    if (idStr === 'ceo' || idStr === '902') return 'ceo';
+    if (idStr === 'producer') return 'producer';
+    if (idStr === 'hazuki' || idStr === '091' || idStr === '901') return 'hazuki';
+    if (idStr === 'luca' || idStr === 'luca_costume') return '026';
+    return 'other_sub';
+  }
+  if (idStr === '091' || idStr === '901' || idStr === 'hazuki') return 'hazuki';
+  if (/^80[1-4]$/.test(idStr)) return idStr;
+  if (/^0(?:0[1-9]|1\d|2[0-8])$/.test(idStr)) return idStr;
+  // Standard Shiny Colors card/idol outfit ID: 1RRCCCXXXX, 2RRCCCXXXX, 3RRCCCXXXX (CCC = 001..028 / 091 / 801..804)
+  const cardMatch = /^[123]\d{2}(\d{3})\d+$/.exec(idStr);
+  if (cardMatch) {
+    const ccc = cardMatch[1];
+    if (/^0(?:0[1-9]|1\d|2[0-8])$/.test(ccc)) return ccc;
+    if (ccc === '091') return 'hazuki';
+    if (/^80[1-4]$/.test(ccc)) return ccc;
+  }
   const rawCharId = outfit?.idolCharId ? String(outfit.idolCharId) : '';
   if (/^0(?:0[1-9]|1\d|2[0-8])$/.test(rawCharId)) return rawCharId;
   if (/^(?:[1-9]|1\d|2[0-8])$/.test(rawCharId)) return rawCharId.padStart(3, '0');
-  const idStr = String(ch.id || '').toLowerCase();
-  if (idStr === '091' || idStr === '901' || idStr === 'hazuki' || rawCharId === '091' || rawCharId === '901') return 'hazuki';
-  if (idStr === 'ceo' || idStr === '802' || idStr === '902' || rawCharId === 'ceo' || rawCharId === '802' || rawCharId === '902') return 'ceo';
-  if (/^0(?:0[1-9]|1\d|2[0-8])$/.test(idStr)) return idStr;
-  // Standard Shiny Colors card/idol outfit ID: 1RRCCCXXXX or 2RRCCCXXXX (CCC = 001..028)
-  const cardMatch = /^[12]\d{2}(0(?:0[1-9]|1\d|2[0-8]))\d*$/.exec(idStr);
-  if (cardMatch) return cardMatch[1];
+  if (rawCharId === '091' || rawCharId === '901') return 'hazuki';
   return 'other_sub';
 }
 
@@ -245,6 +282,13 @@ const IDOL_CHAR_ALIASES = {
   '026': ['斑鸠路加', '斑鸠ルカ', 'luca', 'ruka', 'ikaruga'],
   '027': ['铃木羽那', 'hana', 'suzuki'],
   '028': ['郁田春希', '郁田はるき', 'haruki', 'ikuta'],
+  hazuki: ['七草叶月', '叶月', 'はづき', 'hazuki', 'nanakusa', '091', '901'],
+  ceo: ['天井社长', '社长', '社長', '天井努', 'ceo', 'president', 'amai', '902'],
+  producer: ['制作人', 'プロデューサー', 'producer', '剪影'],
+  '801': COLLAB_CHAR_META['801'].aliases,
+  '802': COLLAB_CHAR_META['802'].aliases,
+  '803': COLLAB_CHAR_META['803'].aliases,
+  '804': COLLAB_CHAR_META['804'].aliases,
 };
 
 const UNIT_LOGO_NAMES = {
@@ -274,7 +318,6 @@ const SPINE_GROUP_LABELS = {
   special: '特别衣装',
   jersey: '运动 / 练习服',
   sub: '事务所 / 配角',
-  cb: 'Q 版小人',
   other: '其他立绘',
 };
 
@@ -733,36 +776,68 @@ export class AssetCatalog {
       }
     }
 
-    const spineItems = [...charMap.values()].map(ch => {
-      const outfit = outfitByKey.get(ch.key);
-      const idolFilterId = inferSpineIdolId(ch, outfit);
-      const unitInfo = UNIT_BY_IDOL_ID.get(idolFilterId) || IDOL_UNITS[IDOL_UNITS.length - 1];
-      const canonicalIdolName = IDOL_CHAR_NAMES[idolFilterId]
-        || (idolFilterId === 'hazuki' ? '七草叶月' : (idolFilterId === 'ceo' ? '天井努（社长）' : null));
-      const fallbackName = canonicalIdolName || SUB_CHARACTER_NAMES[ch.id] || ch.id;
-      const isCb = /^cb/i.test(ch.category || '');
-      const group = outfit?.group || (ch.type === 'sub_characters' || unitInfo.id === 'staff' ? 'sub' : (isCb ? 'cb' : 'other'));
-      const aliases = IDOL_CHAR_ALIASES[idolFilterId] || [];
-      return {
-        key: ch.key,
-        type: ch.type,
-        category: ch.category,
-        id: ch.id,
-        charKey: outfit?.charKey || (ch.type === 'sub_characters' ? ch.id : null),
-        idolName: outfit?.idolName || fallbackName,
-        idolCanonicalName: canonicalIdolName || outfit?.idolName || fallbackName,
-        idolCharId: outfit?.idolCharId || (idolFilterId !== 'other_sub' ? idolFilterId : (ch.type === 'sub_characters' ? ch.id : null)),
-        idolFilterId,
-        unitId: unitInfo.id,
-        unitLabel: unitInfo.label,
-        aliases,
-        group,
-        groupLabel: SPINE_GROUP_LABELS[group] || group,
-        isCb,
-        label: outfit?.label || `${fallbackName} (${ch.category}/${ch.id})`,
-        dataPath: ch.dataPath,
-      };
-    });
+    const spineItems = [...charMap.values()]
+      .filter(ch => !isExcludedPickerSpineCategory(ch.category))
+      .map(ch => {
+        const outfit = outfitByKey.get(ch.key);
+        const idolFilterId = inferSpineIdolId(ch, outfit);
+        const collabMeta = COLLAB_CHAR_META[idolFilterId] || null;
+        const unitInfo = UNIT_BY_IDOL_ID.get(idolFilterId) || IDOL_UNITS[IDOL_UNITS.length - 1];
+        const canonicalIdolName = collabMeta?.name
+          || IDOL_CHAR_NAMES[idolFilterId]
+          || (idolFilterId === 'hazuki' ? '七草はづき'
+            : (idolFilterId === 'ceo' ? '天井努（社长）'
+              : (idolFilterId === 'producer' ? 'プロデューサー（制作人）' : null)));
+        const fallbackName = canonicalIdolName || SUB_CHARACTER_NAMES[ch.id] || ch.id;
+        const defaultGroup = ch.category === 'stand_costume' ? 'costume'
+          : (ch.category === 'stand_jersey' ? 'jersey'
+            : (ch.category === 'stand_silhouette' || ch.type === 'sub_characters' ? 'sub'
+              : (ch.category === 'stand' ? 'casual' : 'other')));
+        const rawGroup = outfit?.group && outfit.group !== 'cb' ? outfit.group : null;
+        const group = rawGroup || (idolFilterId === '026' && ch.type === 'sub_characters'
+          ? (ch.id === 'luca_costume' ? 'costume' : 'casual')
+          : defaultGroup);
+        const aliases = [...new Set([
+          ...(IDOL_CHAR_ALIASES[idolFilterId] || []),
+          ...(outfit?.idolName && !collabMeta ? [outfit.idolName] : []),
+        ])];
+        const resolvedCharKey = collabMeta?.charKey
+          || (idolFilterId === 'ceo' ? 'president'
+            : (idolFilterId === 'producer' ? 'producer'
+              : (idolFilterId === 'hazuki' ? 'hazuki'
+                : (idolFilterId === '026' && ch.type === 'sub_characters' ? 'luca'
+                  : (outfit?.charKey || (ch.type === 'sub_characters' ? ch.id : null))))));
+        const resolvedIdolCharId = collabMeta ? idolFilterId
+          : (idolFilterId === 'hazuki' ? '091'
+            : (idolFilterId === 'ceo' ? 'ceo'
+              : (idolFilterId === 'producer' ? 'producer'
+                : (idolFilterId !== 'other_sub' ? idolFilterId : (ch.type === 'sub_characters' ? ch.id : null)))));
+        const categoryShortLabel = ch.category === 'stand_costume' ? '演出服'
+          : (ch.category === 'stand_jersey' ? '运动服'
+            : (ch.category === 'stand_silhouette' ? '剪影立绘' : '常规立绘'));
+        const fallbackLabel = SUB_CHARACTER_NAMES[ch.id] && ch.type === 'sub_characters'
+          ? SUB_CHARACTER_NAMES[ch.id]
+          : `${categoryShortLabel} (${ch.id})`;
+        return {
+          key: ch.key,
+          type: ch.type,
+          category: ch.category,
+          id: ch.id,
+          charKey: resolvedCharKey,
+          idolName: canonicalIdolName || fallbackName,
+          idolCanonicalName: canonicalIdolName || fallbackName,
+          idolCharId: resolvedIdolCharId,
+          idolFilterId,
+          unitId: unitInfo.id,
+          unitLabel: unitInfo.label,
+          aliases,
+          group,
+          groupLabel: SPINE_GROUP_LABELS[group] || group,
+          isCb: false,
+          label: outfit?.label || fallbackLabel,
+          dataPath: ch.dataPath,
+        };
+      });
 
     const combosByCharKey = animCombos?.characters || {};
     const combosByCharId = new Map();
@@ -801,7 +876,11 @@ export class AssetCatalog {
       } else {
         const dispName = id === 'other_sub'
           ? '其他配角 / 路人'
-          : (IDOL_CHAR_NAMES[id] || (id === 'hazuki' ? '七草叶月' : (id === 'ceo' ? '天井努（社长）' : item.idolName)));
+          : (COLLAB_CHAR_META[id]?.name
+            || IDOL_CHAR_NAMES[id]
+            || (id === 'hazuki' ? '七草はづき'
+              : (id === 'ceo' ? '天井努（社长）'
+                : (id === 'producer' ? 'プロデューサー（制作人）' : item.idolName))));
         spineIdolMap.set(id, {
           id,
           name: dispName,
@@ -1135,7 +1214,7 @@ export class AssetCatalog {
       const subIconSet = new Set(idx.speakerIcons?.sub_characters || []);
       const scopedGroupCounts = new Map();
       let scopedTotal = 0;
-      const isCanonicalIdolFilter = /^(?:0(?:0[1-9]|1\d|2[0-8])|hazuki|ceo|other_sub)$/.test(charFilter);
+      const isCanonicalIdolFilter = /^(?:0(?:0[1-9]|1\d|2[0-8])|80[1-4]|hazuki|ceo|producer|other_sub)$/.test(charFilter);
       for (const item of idx.spineItems) {
         if (unitFilter && unitFilter !== 'all' && item.unitId !== unitFilter) continue;
         if (charFilter && charFilter !== 'all') {
@@ -1189,8 +1268,8 @@ export class AssetCatalog {
         unitMeta: idx.spineUnitMeta,
         idolMeta: idx.spineIdolMeta,
         items: scored.slice(start, start + max).map(({ item }) => {
-          const cid = String(item.idolCharId || item.id || '').replace(/^091$/, '901').replace(/^hazuki$/, '901').replace(/^ceo$/, '902').replace(/^802$/, '902');
-          const isSub = item.type === 'sub_characters' || cid === '901' || cid === '902';
+          const cid = String(item.idolCharId || item.id || '').replace(/^091$/, '901').replace(/^hazuki$/, '901').replace(/^ceo$/, '902');
+          const isSub = (item.type === 'sub_characters' && item.idolFilterId !== '026') || cid === '901' || cid === '902';
           const padCid = isSub ? cid : cid.padStart(3, '0');
           const iconUrl = isSub
             ? (subIconSet.has(padCid) ? `/viewer/assets/images/content/sub_characters/icon_circle_l/${padCid}.png` : null)
@@ -1319,12 +1398,15 @@ export class AssetCatalog {
       if (/^lip_/i.test(name)) groups.lip.push(name);
       else if (/^face_/i.test(name)) groups.face.push(name);
       else if (/^eye_/i.test(name)) groups.eye.push(name);
-      else if (relaySet.has(name)) groups.relay.push(name);
-      else if (/^(wait|idle|smile|angry|sad|surprise|shy|think|cheer|sigh|nod)/i.test(name)) groups.body.push(name);
-      else groups.other.push(name);
+      else if (relaySet.has(name) || /^(?:arm_(?:up|down|think)|wait_return_|.*_relay$)/i.test(name)) groups.relay.push(name);
+      else if (/^(?:yes|no|nod|hello|touch|skill|idol|wave|bow|clap|jump|shake)\d*$/i.test(name)) groups.single.push(name);
+      else if (/^(?:wait|idle|smile|anger|angry|sad|surp|surprise|shy|think|serious|cheer|sigh|sleep|rebellion|excite|trouble|cry)/i.test(name)) groups.body.push(name);
+      else if (name !== 'blank') groups.other.push(name);
     }
-    const comboEntry = idx.combosByCharId.get(String(id)) ||
-      (idx.spineItems.find(s => s.key === key)?.charKey ? idx.combosByCharKey[idx.spineItems.find(s => s.key === key).charKey] : null);
+    const spineItem = idx.spineItems.find(s => s.key === key) || null;
+    const comboEntry = idx.combosByCharId.get(String(id))
+      || (spineItem?.idolFilterId ? idx.combosByCharId.get(String(spineItem.idolFilterId)) : null)
+      || (spineItem?.charKey ? idx.combosByCharKey[spineItem.charKey] : null);
     const result = {
       key,
       animations: groups,

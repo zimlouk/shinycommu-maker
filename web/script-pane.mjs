@@ -18,68 +18,176 @@ function resolveCastDisplayName(project, charLabel) {
 }
 
 const ANIM_ZH_MAP = {
-  wait: '平静待机', wait1: '待机1', wait2: '待机2', wait3: '待机3', wait4: '待机4',
+  wait: '平静', wait1: '待机1', wait2: '待机2', wait3: '待机3', wait4: '待机4',
   wait5: '待机5', wait6: '抬手待机', wait7: '抬手待机2',
-  smile: '微笑', smile1: '微笑1', smile2: '开心微笑', smile3: '灿烂笑', smile4: '抬手笑',
-  surp: '惊讶', surp1: '惊讶', surp2: '大吃一惊', surprise: '惊讶',
-  sad: '失落', sad1: '失落', sad2: '难过',
-  anger: '生气', anger1: '生气', anger2: '恼火', angry: '生气',
-  shy: '害羞', shy1: '害羞', shy2: '脸红害羞',
-  think: '思考', think1: '思考', think2: '沉思',
-  serious: '严肃', cheer: '加油欢呼', sigh: '叹气', nod: '点头', yes: '点头', no: '摇头',
-  blank: '自然表情', face_wait: '平静脸', face_smile: '微笑脸', face_smile1: '微笑脸', face_smile2: '开心笑脸',
-  face_surp: '惊讶脸', face_surprise: '惊讶脸', face_serious: '严肃脸', face_sad: '失落脸',
-  face_anger: '生气脸', face_anger1: '生气脸', face_anger2: '恼怒脸', face_angry: '生气脸', face_shy: '害羞脸',
-  face_think: '思索脸', face_close: '闭眼', face_wink: '眨眼', face_normal: '平静脸', face_trouble: '困扰脸',
+  smile: '微笑', smile1: '微笑1', smile2: '微笑2', smile3: '微笑3', smile4: '微笑4',
+  surp: '惊讶', surp1: '惊讶1', surp2: '惊讶2', surp3: '惊讶3', surp4: '惊讶4', surprise: '惊讶',
+  sad: '失落', sad1: '失落1', sad2: '失落2', sad3: '失落3', sad4: '失落4',
+  cry: '哭泣',
+  anger: '生气', anger1: '生气1', anger2: '生气2', anger3: '生气3', angry: '生气',
+  shy: '害羞', shy1: '害羞1', shy2: '害羞2', shy3: '害羞3',
+  think: '思考', think1: '思考1', think2: '思考2',
+  sleep: '犯困', sleep1: '犯困1', sleep2: '犯困2', sleep3: '犯困3',
+  serious: '严肃', cheer: '欢呼', sigh: '叹气',
+  nod: '点头', yes: '点头', yes2: '点头2', no: '摇头', no2: '摇头2',
+  hello: '打招呼', touch: '互动反应', touch2: '互动反应2',
+  skill1: '招牌动作', skill2: '招牌动作2', skill3: '招牌动作3', idol: '偶像手势',
+  cheek_red: '脸红特效', decide: '下定决心', hero: '英雄架势', hero2: '英雄架势2',
+  mask_off: '摘下口罩', mask_on: '戴上口罩', mask_take: '取口罩', off: '关闭特效',
+  pain: '吃痛', play: '玩耍', shrug: '耸肩', shrug2: '耸肩2', why: '摊手疑惑', wink: '眨眼',
+  blank: '随姿势默认',
+  face_wait: '平静脸', face_wait2: '平静脸2', face_wait3: '平静脸3', face_normal: '平静脸',
+  face_nothing: '无表情',
+  face_smile: '微笑脸', face_smile1: '微笑1', face_smile2: '微笑2', face_smile3: '微笑3',
+  face_joy: '喜悦', face_excite: '兴奋', face_doya: '得意', face_cheat: '恶作剧',
+  face_shy: '害羞', face_shy1: '害羞1', face_shy2: '害羞2', face_shy_surp: '害羞惊讶',
+  face_surp: '惊讶', face_surp2: '惊讶2', face_surprise: '惊讶', face_panic: '慌张',
+  face_serious: '严肃', face_think: '思索', face_trouble: '困扰', face_awkward: '尴尬',
+  face_bitter_smile: '苦笑', face_bitter_smile2: '苦笑2',
+  face_jito: '半月眼', face_jito2: '半月眼2', face_bad: '坏笑',
+  face_down: '低头', face_left: '看左脸', face_right: '看右脸',
+  face_fear: '害怕', face_fear2: '害怕2',
+  face_sad: '失落', face_sad1: '失落1', face_sad2: '失落2', face_sad3: '失落3', face_sad4: '失落4',
+  face_tear: '含泪', face_tear1: '含泪1', face_tear2: '含泪2', face_cry: '哭泣', face_cry2: '哭泣2',
+  face_anger: '生气', face_anger1: '生气1', face_anger2: '生气2', face_anger3: '生气3', face_anger4: '生气4',
+  face_anger_strong: '大怒', face_angry: '生气',
+  face_rebellion1: '倔强1', face_rebellion2: '倔强2',
+  face_close: '闭眼', face_close2: '闭眼2', face_close3: '闭眼3', face_close4: '闭眼4',
+  face_close5: '闭眼5', face_close6: '闭眼6', face_close7: '闭眼7', face_close8: '闭眼8',
+  face_wink: '眨眼',
+  eye_front: '视线正中', eye_left: '看向左侧', eye_right: '看向右侧', eye_off: '眼神失焦', eye_on: '眼神恢复',
+  lip_wait: '平静', lip_wait_s: '轻声', lip_nothing: '闭口',
+  lip_a: '开口', lip_a2: '大开口', lip_a_shy_surp: '害羞惊呼', lip_fa: '轻呼', lip_ha: '哈气', lip_i: '咬字',
+  lip_smile: '微笑', lip_smile1: '微笑1', lip_smile1_s: '浅笑1', lip_smile2: '微笑2', lip_smile2_s: '浅笑2',
+  lip_smile_s: '浅笑', lip_smile_s2: '浅笑2', lip_smile_s3: '浅笑3',
+  lip_joy: '喜悦', lip_cheat: '得意', lip_bitter_smile: '苦笑', lip_bitter_smile_s: '轻苦笑',
+  lip_shy: '害羞', lip_shy_s: '轻害羞', lip_shy2: '害羞2', lip_shy2_s: '轻害羞2', lip_shy_surp: '害羞惊呼',
+  lip_surp: '惊讶', lip_surp_s: '轻惊讶', lip_surp2: '惊讶2', lip_surp2_s: '轻惊讶2', lip_panic: '慌张',
+  lip_serious: '严肃', lip_serious_s: '轻严肃', lip_awkward: '尴尬', lip_awkward_s: '轻尴尬',
+  lip_jito: '半月眼', lip_jito_s: '轻半月眼', lip_bad: '坏笑', lip_bad_s: '轻坏笑',
+  lip_fear: '害怕', lip_trouble: '困扰', lip_trouble_s: '轻困扰', lip_sleep_s: '困倦',
+  lip_sad: '失落', lip_sad2: '失落2', lip_sad2_s: '轻失落2', lip_sad_s: '轻失落', lip_sad_s2: '轻失落2',
+  lip_tear: '含泪', lip_tear_s: '轻含泪', lip_cry: '哭泣',
+  lip_anger: '生气', lip_anger1: '生气1', lip_anger1_s: '轻生气1', lip_anger2: '生气2', lip_anger2_s: '轻生气2',
+  lip_anger_s: '轻生气', lip_anger_s2: '轻生气2', lip_anger_strong: '大怒', lip_anger_strong_s: '轻大怒',
+  lip_anger_wide: '怒吼', lip_angry: '生气', lip_angry_s: '轻生气', lip_rebellion: '倔强',
 };
 
-function describeAnimName(name) {
+const ANIM_EMOTION_ORDER = [
+  'wait', 'idle', 'normal', 'smile', 'excite', 'cheer', 'shy', 'surp', 'surprise',
+  'think', 'serious', 'trouble', 'sad', 'tear', 'cry', 'anger', 'angry', 'rebellion',
+  'close', 'wink', 'sleep', 'sigh',
+];
+
+function animSortRank(name) {
+  const clean = String(name || '').toLowerCase().replace(/^(?:face|lip|eye)_/, '');
+  for (let i = 0; i < ANIM_EMOTION_ORDER.length; i += 1) {
+    if (clean.startsWith(ANIM_EMOTION_ORDER[i])) return i;
+  }
+  return 99;
+}
+
+function sortAnimsByEmotion(list) {
+  return [...new Set(list || [])].sort((a, b) =>
+    animSortRank(a) - animSortRank(b) || a.localeCompare(b, 'en', { numeric: true }),
+  );
+}
+
+function describeAnimName(name, opts = null) {
   if (!name) return '';
+  if (name === 'face_close' && opts?.hasMultipleClose) return '闭眼1';
   if (ANIM_ZH_MAP[name]) return ANIM_ZH_MAP[name];
-  const base = String(name).replace(/\d+$/, '');
-  if (ANIM_ZH_MAP[base]) return ANIM_ZH_MAP[base];
+  const m = /^(.+?)(\d+)$/.exec(String(name));
+  if (m && ANIM_ZH_MAP[m[1]]) return `${ANIM_ZH_MAP[m[1]]}${m[2]}`;
   return name;
 }
 
 function describeCombo(c) {
+  if (c.displayLabel) return c.displayLabel;
   const a1 = describeAnimName(c.charAnim1);
   const a2 = c.charAnim2 && c.charAnim2 !== 'blank' ? describeAnimName(c.charAnim2) : '';
   if (a1 && a2) return `${a1} · ${a2}`;
   return a1 || a2 || `${c.charAnim1 || ''}`;
 }
 
+function buildDiverseCombos(data) {
+  const anims = data?.animations || {};
+  const bodyList = sortAnimsByEmotion(anims.body || []);
+  const faceList = sortAnimsByEmotion(anims.face || []);
+  const out = [];
+  const seen = new Set();
+  const push = c => {
+    if (!c?.charAnim1) return;
+    const normFace = (!c.charAnim2 || c.charAnim2 === 'blank' || (c.charAnim1 === 'wait' && c.charAnim2 === 'face_wait')) ? 'blank' : c.charAnim2;
+    const key = `${c.charAnim1}|${normFace}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({
+      charAnim1: c.charAnim1,
+      charAnim2: c.charAnim2 || 'blank',
+      displayLabel: c.displayLabel || '',
+    });
+  };
+  const findBody = re => bodyList.find(n => re.test(n));
+  const findFace = re => faceList.find(n => re.test(n));
+  const waitBody = findBody(/^wait$/i) || findBody(/^wait\d*$/i) || bodyList[0];
+
+  // Curated emotionally coherent palette verified against this Spine's real animations
+  const presets = [
+    { label: '自然平静', b: waitBody, f: findFace(/^face_wait$/i) || 'blank' },
+    { label: '温柔微笑', b: findBody(/^smile1$/i) || findBody(/^smile\d*$/i) || waitBody, f: findFace(/^face_smile1?$/i) || 'blank', needMatch: true },
+    { label: '开心大笑', b: findBody(/^smile[23]$/i) || findBody(/^smile\d*$/i), f: findFace(/^face_(?:smile[23]|joy|excite)$/i) || 'blank', needBody: true },
+    { label: '脸红害羞', b: findBody(/^shy1?$/i) || waitBody, f: findFace(/^face_shy/i) || 'blank', needMatch: true },
+    { label: '吃惊惊讶', b: findBody(/^surp1?$/i) || waitBody, f: findFace(/^face_surp/i) || 'blank', needMatch: true },
+    { label: '认真思考', b: findBody(/^think1?$/i) || waitBody, f: findFace(/^face_(?:serious|think)$/i) || 'blank', needMatch: true },
+    { label: '失落难过', b: findBody(/^sad1?$/i) || waitBody, f: findFace(/^face_sad/i) || 'blank', needMatch: true },
+    { label: '含泪哭泣', b: findBody(/^(?:cry|sad2|sad1)$/i) || waitBody, f: findFace(/^face_(?:tear|cry)/i), needFace: true },
+    { label: '生气恼火', b: findBody(/^anger1?$/i) || waitBody, f: findFace(/^face_anger1?$/i) || 'blank', needMatch: true },
+    { label: '闭眼沉思', b: waitBody, f: findFace(/^face_close$/i), needFace: true },
+  ];
+
+  for (const p of presets) {
+    if (!p.b) continue;
+    if (p.needBody && !p.b) continue;
+    if (p.needFace && !p.f) continue;
+    if (p.needMatch && p.b === waitBody && (!p.f || p.f === 'blank')) continue;
+    push({ charAnim1: p.b, charAnim2: p.f || 'blank', displayLabel: p.label });
+  }
+  return out;
+}
+
 const TEXT_CTRL_MODES = [
   {
     value: '',
-    short: '常规 · 等点→换页',
+    short: '常规 · 等点换页',
     title: '常规换页（默认 · 99% 对话）',
     tags: ['等点击', '下句清屏'],
     example: '普通日常台词：说完停下等玩家点屏幕，下一句清空重新写。',
   },
   {
     value: 'l',
-    short: '同框换行 · 等点→接下',
+    short: '同框换行 · 等点击',
     title: '同框分两段（点一下出下段）',
     tags: ['等点击', '保留并换行'],
     example: '例：先出「那个……」（停下等点击），玩家点一下后在下面换行接着出「其实我一直想说！」',
   },
   {
     value: 'r',
-    short: '同框连播 · 不等→接下',
+    short: '同框连播 · 自动换行',
     title: '同框自动换行插演出',
     tags: ['不等点击', '保留并换行'],
     example: '例：上半句说完顺手切表情/响音效，不用玩家点，自动在下一行接着写下半句。',
   },
   {
     value: 'n',
-    short: '同行连播 · 不等→同行',
+    short: '同行连播 · 不等点击',
     title: '同一行中途插演出',
     tags: ['不等点击', '紧接同一行'],
     example: '例：「制作人——」（立刻切惊讶立绘+响音效）紧接同一行后面打出「快看！」',
   },
   {
     value: 'cm',
-    short: '自动过场 · 不等→换页',
+    short: '自动过场 · 不等换页',
     title: '说完直接过场 / 弹选项',
     tags: ['不等点击', '下句清屏'],
     example: '例：台词说完不等玩家点，立刻弹出选项按钮或切入黑幕/转场。',
@@ -108,6 +216,8 @@ export function createScriptPane(ctx) {
   const btnHudLog = document.getElementById('btn-hud-log');
 
   let sideMode = null; // null | 'tune' | 'log'
+  let activeAnimTab = 'body'; // 'body' | 'face' | 'action' | 'lip' | 'combo'
+  let lastTuneUid = null;
   let logFilterText = '';
   let logOnlyIssues = false;
   let logScope = 'all'; // 'all' | 'act'
@@ -902,6 +1012,9 @@ export function createScriptPane(ctx) {
   function renderTunePanel() {
     const project = ctx.getProject();
     const row = ctx.getSelectedRow();
+    const preserveScroll = Boolean(row && lastTuneUid === row.uid && sideMode === 'tune');
+    const savedScrollTop = preserveScroll ? sideBody.scrollTop : 0;
+    lastTuneUid = row?.uid || null;
     sideBody.innerHTML = '';
     if (!project || !row) {
       sideBody.innerHTML = `<div class="empty-hint">请先在底部胶片选择一行分镜。</div>`;
@@ -909,6 +1022,10 @@ export function createScriptPane(ctx) {
     }
     const flatIdx = ctx.getSelectedFlatIndex();
     const state = computeStageStateAt(project, flatIdx);
+    const prevState = flatIdx > 0 ? computeStageStateAt(project, flatIdx - 1) : null;
+    const inheritedChar = row.charLabel
+      ? (prevState?.activeCharacters?.find(c => c.charLabel === row.charLabel) || null)
+      : null;
     const activeChar = row.charLabel
       ? (state.activeCharacters.find(c => c.charLabel === row.charLabel) || {
         charLabel: row.charLabel,
@@ -953,10 +1070,15 @@ export function createScriptPane(ctx) {
           waitTime: 0,
         };
         if (!tgtOnStage && tgtCast) {
+          const occupiedXs = state.activeCharacters.map(c => c.charPosition?.x ?? 568);
+          const slots = occupiedXs.some(x => x <= 568) ? [788, 348, 852, 284, 568] : [348, 788, 284, 852, 568];
+          const openX = occupiedXs.length
+            ? (slots.find(x => occupiedXs.every(ox => Math.abs(ox - x) >= 160)) ?? 788)
+            : 568;
           newRow.charType = tgtCast.charType;
           newRow.charCategory = tgtCast.charCategory || 'stand';
           newRow.charId = tgtCast.charId;
-          newRow.charPosition = { x: 568, y: 640, order: 0 };
+          newRow.charPosition = { x: openX, y: 640, order: 0 };
         }
         ctx.insertRowAfterSelected(newRow);
       });
@@ -1091,6 +1213,7 @@ export function createScriptPane(ctx) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = 'combo-pill';
+        if (row.charPosition?.x === pr.patch.charPosition.x) b.dataset.active = 'true';
         b.textContent = pr.label;
         b.addEventListener('click', () => ctx.patchSelectedRow(pr.patch, pr.label));
         quickPos.appendChild(b);
@@ -1102,88 +1225,249 @@ export function createScriptPane(ctx) {
       fxWrap.innerHTML = `<span class="field-label">进退场效果</span><div class="combo-pills"></div>`;
       const fxPills = fxWrap.querySelector('.combo-pills');
       for (const pr of [
-        { label: '淡入上场', patch: { charEffect: { type: 'from', alpha: 0, time: 300 } } },
-        { label: '让角色退场', danger: true, patch: { charEffect: { type: 'to', alpha: 0, time: 300 } } },
-        ...(row.charEffect ? [{ label: '撤回淡入/退场', patch: { charEffect: undefined } }] : []),
+        { kind: 'in', label: '淡入上场', patch: { charEffect: { type: 'from', alpha: 0, time: 300 } } },
+        { kind: 'out', label: '让角色退场', danger: true, patch: { charEffect: { type: 'to', alpha: 0, time: 300 } } },
+        ...(row.charEffect ? [{ kind: 'clear', label: '撤回淡入/退场', patch: { charEffect: undefined } }] : []),
       ]) {
         const b = document.createElement('button');
         b.type = 'button';
         b.className = `combo-pill${pr.danger ? ' danger-ink' : ''}`;
+        const isOn = (pr.kind === 'in' && row.charEffect?.type === 'from' && row.charEffect?.alpha === 0)
+          || (pr.kind === 'out' && row.charEffect?.type === 'to' && row.charEffect?.alpha === 0);
+        if (isOn) b.dataset.active = 'true';
         b.textContent = pr.label;
         b.addEventListener('click', () => ctx.patchSelectedRow(pr.patch, pr.label));
         fxPills.appendChild(b);
       }
       charGroup.appendChild(fxWrap);
 
-      const animGrid = document.createElement('div');
-      animGrid.className = 'field-grid';
-      animGrid.style.marginTop = '6px';
-      const animDefs = [
-        { k: 'charAnim1', label: '待机姿势', list: 'body' },
-        { k: 'charAnim2', label: '面部表情', list: 'face' },
-        { k: 'charAnim3', label: '单次动作', list: 'all' },
-        { k: 'charLipAnim', label: '口型动作', list: 'lip' },
-      ];
-      for (const af of animDefs) {
-        const dlId = `dl-side-${af.k}-${row.uid}`;
-        const f = document.createElement('label');
-        f.className = 'field';
-        f.innerHTML = `<span class="field-label">${af.label}</span><input type="text" list="${dlId}" value="${escapeHtml(row[af.k] || '')}" placeholder="点击选择或输入动作"><datalist id="${dlId}"></datalist>`;
-        f.querySelector('input').addEventListener('change', ev => {
-          const val = ev.target.value.trim() || undefined;
-          const patch = { [af.k]: val };
-          if (af.k === 'charAnim3' && val && row.charAnim3Loop === undefined) patch.charAnim3Loop = false;
-          ctx.patchSelectedRow(patch, `设置 ${af.label}`);
-        });
-        animGrid.appendChild(f);
-      }
-      charGroup.appendChild(animGrid);
-
-      const comboWrap = document.createElement('div');
-      comboWrap.className = 'field';
+      // Creator-friendly Visual Chinese Pose & Expression Studio
+      const animStudio = document.createElement('div');
+      animStudio.className = 'anim-studio';
       const spineRef = row.charType && row.charId
         ? { type: row.charType, category: row.charCategory || 'stand', id: row.charId }
         : (activeChar?.charType && activeChar?.charId
           ? { type: activeChar.charType, category: activeChar.charCategory || 'stand', id: activeChar.charId }
           : null);
-      if (spineRef) {
-        const key = `${spineRef.type}/${spineRef.category}/${spineRef.id}`;
-        const applyAnims = data => {
-          if (!data?.animations) return;
-          for (const af of animDefs) {
-            const dl = animGrid.querySelector(`#dl-side-${af.k}-${row.uid}`);
-            if (!dl) continue;
-            const opts = af.list === 'body' ? [...data.animations.body, ...data.animations.other]
-              : (af.list === 'face' ? [...data.animations.face, ...data.animations.eye] : data.animations[af.list] || data.animations.all);
-            dl.innerHTML = [...new Set(opts)].map(n => `<option value="${escapeHtml(n)}">${escapeHtml(describeAnimName(n))}</option>`).join('');
-          }
-          if (data.recommendedCombos?.length) {
-            comboWrap.innerHTML = `<span class="field-label">常用姿势与表情组合</span><div class="combo-pills"></div>`;
-            const pills = comboWrap.querySelector('.combo-pills');
-            for (const c of data.recommendedCombos.slice(0, 8)) {
+
+      const hasAnyAnimOnRow = Boolean(
+        row.charAnim1 || row.charAnim2 || row.charAnim3 || row.charAnim4 || row.charAnim5 || row.charLipAnim,
+      );
+
+      const renderAnimStudioBody = data => {
+        const anims = data?.animations || {};
+        const bodyOpts = sortAnimsByEmotion(anims.body || []);
+        const faceOpts = [
+          ...(anims.all?.includes('blank') ? ['blank'] : []),
+          ...sortAnimsByEmotion(anims.face || []),
+        ];
+        const labelOpts = { hasMultipleClose: faceOpts.includes('face_close2') };
+        const eyeOpts = [...new Set(anims.eye || [])];
+        const singleOpts = [...new Set([...(anims.single || []), ...(anims.other || [])])];
+        const lipOpts = sortAnimsByEmotion(anims.lip || []);
+        const comboOpts = buildDiverseCombos(data);
+        const isStaticModel = !bodyOpts.length && !faceOpts.length && !lipOpts.length && !eyeOpts.length;
+
+        if (isStaticModel) {
+          animStudio.innerHTML = `<div class="anim-static-note">该立绘为静态 / 剪影模型，无独立姿势与表情动作。</div>`;
+          return;
+        }
+
+        // Status chips: at-a-glance summary of row-set vs inherited pose/face/eye/action/lip
+        const statusItems = [
+          { k: 'charAnim1', short: '姿势', val: row.charAnim1, inh: inheritedChar?.charAnim1, fallback: '默认' },
+          { k: 'charAnim2', short: '表情', val: row.charAnim2, inh: inheritedChar?.charAnim2, fallback: '随姿势' },
+          ...(row.charAnim3 ? [{ k: 'charAnim3', short: '动作', val: row.charAnim3, inh: null }] : []),
+          ...(row.charAnim4 || inheritedChar?.charAnim4 ? [{ k: 'charAnim4', short: '视线', val: row.charAnim4, inh: inheritedChar?.charAnim4 }] : []),
+          ...(row.charLipAnim ? [{ k: 'charLipAnim', short: '口型', val: row.charLipAnim, inh: null }] : []),
+        ];
+
+        const tabDefs = [
+          { id: 'body', label: '姿势', count: bodyOpts.length, hasVal: Boolean(row.charAnim1) },
+          { id: 'face', label: '表情', count: faceOpts.length, hasVal: Boolean(row.charAnim2) },
+          { id: 'action', label: '动作·视线', count: singleOpts.length + eyeOpts.length, hasVal: Boolean(row.charAnim3 || row.charAnim4) },
+          { id: 'lip', label: '口型', count: lipOpts.length, hasVal: Boolean(row.charLipAnim) },
+          { id: 'combo', label: '精选组合', count: comboOpts.length, hasVal: false },
+        ].filter(t => t.count > 0 || t.hasVal);
+
+        if (!tabDefs.some(t => t.id === activeAnimTab)) {
+          activeAnimTab = tabDefs[0]?.id || 'body';
+        }
+
+        animStudio.innerHTML = `
+          <div class="anim-studio-head">
+            <span class="field-label">姿势与表情（点击即刻在舞台预览）</span>
+            ${hasAnyAnimOnRow ? `<button type="button" class="anim-reset-btn" data-anim-reset title="清空本行所有动作设置，恢复沿用前文">清空动作</button>` : ''}
+          </div>
+          <div class="anim-status-strip">
+            ${statusItems.map(st => {
+              if (st.val) {
+                return `<button type="button" class="anim-status-chip" data-unset-anim="${st.k}" title="本行已指定：${escapeHtml(st.val)}（点击撤回）"><span>${st.short}：${escapeHtml(describeAnimName(st.val))}</span><span class="anim-chip-x">×</span></button>`;
+              }
+              if (st.inh) {
+                return `<span class="anim-status-chip inherited" title="沿用前文动作：${escapeHtml(st.inh)}">${st.short}：沿用·${escapeHtml(describeAnimName(st.inh))}</span>`;
+              }
+              return `<span class="anim-status-chip muted">${st.short}：${st.fallback || '无'}</span>`;
+            }).join('')}
+          </div>
+          <div class="anim-tabs" role="tablist" aria-label="动作维度切换">
+            ${tabDefs.map(t => `
+              <button type="button" class="anim-tab" role="tab" data-anim-tab="${t.id}" aria-selected="${String(activeAnimTab === t.id)}">
+                <span>${t.label}</span>${t.hasVal ? '<span class="anim-tab-dot"></span>' : ''}
+              </button>
+            `).join('')}
+          </div>
+          <div class="anim-tab-panel" data-anim-panel></div>
+          <details class="anim-advanced">
+            <summary>高级：手动输入原始动作名</summary>
+            <div class="field-grid" style="margin-top:6px">
+              <label class="field"><span class="field-label">姿势 (charAnim1)</span><input type="text" data-raw-anim="charAnim1" value="${escapeHtml(row.charAnim1 || '')}" placeholder="如 smile2"></label>
+              <label class="field"><span class="field-label">表情 (charAnim2)</span><input type="text" data-raw-anim="charAnim2" value="${escapeHtml(row.charAnim2 || '')}" placeholder="如 face_smile1"></label>
+              <label class="field"><span class="field-label">单次 (charAnim3)</span><input type="text" data-raw-anim="charAnim3" value="${escapeHtml(row.charAnim3 || '')}" placeholder="如 yes"></label>
+              <label class="field"><span class="field-label">视线 (charAnim4)</span><input type="text" data-raw-anim="charAnim4" value="${escapeHtml(row.charAnim4 || '')}" placeholder="如 eye_left"></label>
+              <label class="field full"><span class="field-label">口型 (charLipAnim)</span><input type="text" data-raw-anim="charLipAnim" value="${escapeHtml(row.charLipAnim || '')}" placeholder="如 lip_smile"></label>
+            </div>
+          </details>
+        `;
+
+        animStudio.querySelector('[data-anim-reset]')?.addEventListener('click', () => {
+          ctx.patchSelectedRow({
+            charAnim1: undefined, charAnim2: undefined, charAnim3: undefined,
+            charAnim4: undefined, charAnim5: undefined, charLipAnim: undefined,
+            charAnim3Loop: undefined,
+          }, '清空本行角色动作');
+        });
+
+        animStudio.querySelectorAll('[data-unset-anim]').forEach(btn => {
+          btn.addEventListener('click', () => {
+            const k = btn.dataset.unsetAnim;
+            const patch = { [k]: undefined };
+            if (k === 'charAnim3') patch.charAnim3Loop = undefined;
+            ctx.patchSelectedRow(patch, `撤回本行 ${k}`);
+          });
+        });
+
+        animStudio.querySelectorAll('[data-raw-anim]').forEach(inp => {
+          inp.addEventListener('change', () => {
+            const k = inp.dataset.rawAnim;
+            const val = inp.value.trim() || undefined;
+            const patch = { [k]: val };
+            if (k === 'charAnim3' && val && row.charAnim3Loop === undefined) patch.charAnim3Loop = false;
+            ctx.patchSelectedRow(patch, `手动设置 ${k}`);
+          });
+        });
+
+        const panelEl = animStudio.querySelector('[data-anim-panel]');
+        const makePill = (animName, fieldKey, { isOneShot = false } = {}) => {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'combo-pill anim-pill';
+          const isCurrent = row[fieldKey] === animName;
+          const isInherited = !row[fieldKey] && inheritedChar?.[fieldKey] === animName;
+          if (isCurrent) b.dataset.active = 'true';
+          else if (isInherited) b.dataset.inherited = 'true';
+          b.setAttribute('aria-pressed', String(isCurrent));
+          b.textContent = describeAnimName(animName, labelOpts);
+          b.title = `原名：${animName}${isCurrent ? '（当前已选，再点取消）' : (isInherited ? '（当前沿用前文，点击在本行固定）' : '（点击立即在舞台预览）')}`;
+          b.addEventListener('click', () => {
+            const nextVal = isCurrent ? undefined : animName;
+            const patch = { [fieldKey]: nextVal };
+            if (isOneShot) patch.charAnim3Loop = nextVal ? false : undefined;
+            ctx.patchSelectedRow(patch, nextVal ? `设置 ${describeAnimName(nextVal)}` : `取消 ${describeAnimName(animName)}`);
+          });
+          return b;
+        };
+
+        const renderActiveTab = () => {
+          panelEl.innerHTML = '';
+          if (activeAnimTab === 'body') {
+            const wrap = document.createElement('div');
+            wrap.className = 'combo-pills';
+            for (const n of bodyOpts) wrap.appendChild(makePill(n, 'charAnim1'));
+            panelEl.appendChild(wrap);
+          } else if (activeAnimTab === 'face') {
+            const wrap = document.createElement('div');
+            wrap.className = 'combo-pills';
+            for (const n of faceOpts) wrap.appendChild(makePill(n, 'charAnim2'));
+            panelEl.appendChild(wrap);
+          } else if (activeAnimTab === 'action') {
+            if (eyeOpts.length) {
+              const eyeSub = document.createElement('div');
+              eyeSub.className = 'anim-subblock';
+              eyeSub.innerHTML = `<span class="anim-sub-label">视线方向（不覆盖面部表情）</span><div class="combo-pills"></div>`;
+              const pills = eyeSub.querySelector('.combo-pills');
+              for (const n of eyeOpts) pills.appendChild(makePill(n, 'charAnim4'));
+              panelEl.appendChild(eyeSub);
+            }
+            if (singleOpts.length) {
+              const sSub = document.createElement('div');
+              sSub.className = 'anim-subblock';
+              sSub.innerHTML = `<span class="anim-sub-label">单次肢体动作（播完自动停止）</span><div class="combo-pills"></div>`;
+              const pills = sSub.querySelector('.combo-pills');
+              for (const n of singleOpts) pills.appendChild(makePill(n, 'charAnim3', { isOneShot: true }));
+              panelEl.appendChild(sSub);
+            }
+          } else if (activeAnimTab === 'lip') {
+            const tip = document.createElement('div');
+            tip.className = 'anim-sub-label';
+            tip.textContent = '仅播配音 / 对白时驱动嘴型（静默行可留空）';
+            const wrap = document.createElement('div');
+            wrap.className = 'combo-pills';
+            for (const n of lipOpts) wrap.appendChild(makePill(n, 'charLipAnim'));
+            panelEl.append(tip, wrap);
+          } else if (activeAnimTab === 'combo') {
+            const wrap = document.createElement('div');
+            wrap.className = 'combo-pills';
+            for (const c of comboOpts) {
               const b = document.createElement('button');
               b.type = 'button';
-              b.className = 'combo-pill';
+              b.className = 'combo-pill anim-pill';
+              const isMatch = row.charAnim1 === c.charAnim1 && (row.charAnim2 || 'blank') === (c.charAnim2 || 'blank');
+              if (isMatch) b.dataset.active = 'true';
               b.textContent = describeCombo(c);
-              b.title = `原版动画：${c.charAnim1 || ''}${c.charAnim2 ? ` + ${c.charAnim2}` : ''}`;
+              b.title = `原名：${c.charAnim1}${c.charAnim2 && c.charAnim2 !== 'blank' ? ` + ${c.charAnim2}` : ''}`;
               b.addEventListener('click', () => {
                 ctx.patchSelectedRow({
                   charLabel: row.charLabel || activeChar?.charLabel,
-                  charAnim1: c.charAnim1 || undefined,
-                  charAnim2: c.charAnim2 || undefined,
-                }, '套用动作组合');
+                  charAnim1: c.charAnim1,
+                  charAnim2: c.charAnim2 === 'blank' ? 'blank' : (c.charAnim2 || undefined),
+                }, `套用组合 ${describeCombo(c)}`);
               });
-              pills.appendChild(b);
+              wrap.appendChild(b);
             }
+            panelEl.appendChild(wrap);
           }
         };
-        if (spineAnimCache.has(key)) applyAnims(spineAnimCache.get(key));
-        else {
+
+        animStudio.querySelectorAll('[data-anim-tab]').forEach(tabBtn => {
+          tabBtn.addEventListener('click', () => {
+            activeAnimTab = tabBtn.dataset.animTab;
+            animStudio.querySelectorAll('[data-anim-tab]').forEach(t => t.setAttribute('aria-selected', String(t === tabBtn)));
+            renderActiveTab();
+          });
+        });
+
+        renderActiveTab();
+      };
+
+      if (spineRef) {
+        charGroup.appendChild(animStudio);
+        const key = `${spineRef.type}/${spineRef.category}/${spineRef.id}`;
+        if (spineAnimCache.has(key)) {
+          renderAnimStudioBody(spineAnimCache.get(key));
+        } else {
+          animStudio.innerHTML = `<div class="anim-static-note">正在读取角色动作清单…</div>`;
           api.getSpineAnims(spineRef.type, spineRef.category, spineRef.id)
-            .then(d => { spineAnimCache.set(key, d); if (sideBody.isConnected) applyAnims(d); })
-            .catch(() => {});
+            .then(d => {
+              spineAnimCache.set(key, d);
+              if (animStudio.isConnected) renderAnimStudioBody(d);
+            })
+            .catch(() => {
+              if (animStudio.isConnected) {
+                animStudio.innerHTML = `<div class="anim-static-note">未能读取此立绘动作表。</div>`;
+              }
+            });
         }
-        charGroup.appendChild(comboWrap);
       }
     }
     sideBody.appendChild(charGroup);
@@ -1395,8 +1679,8 @@ export function createScriptPane(ctx) {
 
     const noteField = document.createElement('label');
     noteField.className = 'field';
-    noteField.innerHTML = `<span class="field-label">导演备注（仅自己看，不写入游戏）</span><input type="text" data-ex="note" value="${escapeHtml(row._studio?.note || '')}" placeholder="记录演出想法、待办或台词修改说明">`;
-    noteField.querySelector('input').addEventListener('input', ev => {
+    noteField.innerHTML = `<span class="field-label">导演备注（仅自己看，不写入游戏）</span><textarea rows="2" data-ex="note" placeholder="记录演出想法、待办或修改说明" style="resize:vertical;min-height:46px;line-height:1.38">${escapeHtml(row._studio?.note || '')}</textarea>`;
+    noteField.querySelector('textarea').addEventListener('input', ev => {
       const val = ev.target.value.trim();
       const curRow = ctx.getSelectedRow() || row;
       const studio = { ...(curRow._studio || {}) };
@@ -1427,21 +1711,21 @@ export function createScriptPane(ctx) {
         <div class="field-grid">
           <label class="field full">
             <span class="field-label">选项按钮文字（留空 = 普通行）</span>
-            <input type="text" data-ex="select" value="${escapeHtml(row.select || '')}" placeholder="例如：去天台看看（填文字则在舞台弹出选项按钮）">
+            <input type="text" data-ex="select" value="${escapeHtml(row.select || '')}" placeholder="例如：去天台看看（留空为普通行）">
           </label>
           <label class="field full">
             <span class="field-label">
               <span>本行完成后跳到（留空 = 播下一行）</span>
               <span data-next-status></span>
             </span>
-            <input type="text" list="${nextDlId}" data-ex="nextLabel" value="${escapeHtml(row.nextLabel || '')}" placeholder="${labelTargets.length ? '点击下拉选择已有锚点，或输入目标锚点名' : '填写目标行的锚点名（如 route_a）'}">
+            <input type="text" list="${nextDlId}" data-ex="nextLabel" value="${escapeHtml(row.nextLabel || '')}" placeholder="${labelTargets.length ? '下拉选已有锚点，或输目标锚点名' : '填写目标锚点名（如 route_a）'}">
             <datalist id="${nextDlId}">
               ${labelTargets.map(t => `<option value="${escapeHtml(t.row.label)}">第 ${t.flatIndex + 1} 行 · ${escapeHtml((t.row.speaker || '') + ' ' + japanese(t.row).slice(0, 16))}</option>`).join('')}
             </datalist>
           </label>
           <label class="field full">
             <span class="field-label">给本行设锚点名（供别处跳过来）</span>
-            <input type="text" data-ex="label" value="${escapeHtml(row.label || '')}" placeholder="例如：route_a / after_choice（不需要被跳转则留空）">
+            <input type="text" data-ex="label" value="${escapeHtml(row.label || '')}" placeholder="例如：route_a（无需跳转则留空）">
           </label>
         </div>
       </div>
@@ -1511,6 +1795,9 @@ export function createScriptPane(ctx) {
       }
     });
     sideBody.appendChild(rawDetails);
+    if (preserveScroll && savedScrollTop > 0) {
+      sideBody.scrollTop = savedScrollTop;
+    }
   }
 
   function renderLogPanel() {
@@ -1640,7 +1927,8 @@ export function createScriptPane(ctx) {
     render: ({ scrollToSelected = false, keepDom = false, updateRibbon = false } = {}) => {
       renderDialogueRibbon({ force: !keepDom || updateRibbon });
       renderFilmstrip({ scrollToSelected, keepDom });
-      if (!keepDom || (updateRibbon && !sideBody.contains(document.activeElement))) renderSideDock();
+      const rowChanged = lastTuneUid !== ctx.getSelectedUid();
+      if (!keepDom || rowChanged || (updateRibbon && !sideBody.contains(document.activeElement))) renderSideDock();
       else syncRawJsonPreview();
     },
     renderActs,
