@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
@@ -12,11 +13,15 @@ const STUDIO_DIR = path.resolve(__dirname, '..');
 const MCP_SCRIPT = path.join(STUDIO_DIR, 'mcp.mjs');
 const WORKSPACE_DIR = path.resolve(STUDIO_DIR, '..', '..');
 const DEFAULT_VIEWER_DIR = path.join(STUDIO_DIR, 'viewer');
-const LEGACY_ASSETS_DIR = path.resolve(STUDIO_DIR, '..', 'ShinyScenarioViewer-1.1', 'assets');
-const MANO_SCPACK = path.join(WORKSPACE_DIR, 'tools', 'shinycolors-story-player-and-studio-main', 'projects_workspace', 'mano_seiseki_broadcast.scpack');
+const WORKSPACE_ASSETS_DIR = path.resolve(WORKSPACE_DIR, 'assets', 'enza-assets');
+const MANO_SCPACK = [
+  path.join(WORKSPACE_DIR, 'backups', 'legacy', 'shinycolors-story-player-and-studio-main', 'projects_workspace', 'mano_seiseki_broadcast.scpack'),
+  path.join(WORKSPACE_DIR, 'tools', 'shinycolors-story-player-and-studio-main', 'projects_workspace', 'mano_seiseki_broadcast.scpack'),
+].find(p => existsSync(path.join(p, 'pack.json')))
+  || path.join(WORKSPACE_DIR, 'backups', 'legacy', 'shinycolors-story-player-and-studio-main', 'projects_workspace', 'mano_seiseki_broadcast.scpack');
 
 async function resolveTestViewerDir(tmpDir) {
-  const hasRealAssets = Boolean(await stat(path.join(LEGACY_ASSETS_DIR, 'images', 'event', 'bg')).catch(() => null));
+  const hasRealAssets = Boolean(await stat(path.join(WORKSPACE_ASSETS_DIR, 'images', 'event', 'bg')).catch(() => null));
   if (hasRealAssets && await stat(path.join(DEFAULT_VIEWER_DIR, 'index.html')).catch(() => null)) {
     return { viewerDir: DEFAULT_VIEWER_DIR, extraAssets: [], hasRealAssets: true };
   }
@@ -100,7 +105,7 @@ test('MCP stdio server: full lifecycle, conflict guard, snapshot restore, export
   try {
     // 1. Initialize & list tools
     const init = await client.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1' } });
-    assert.equal(init.result.serverInfo.name, 'shinycolors-studio');
+    assert.equal(init.result.serverInfo.name, 'shinycommu-maker');
 
     const listed = await client.request('tools/list');
     assert.equal(listed.result.tools.length, 9);

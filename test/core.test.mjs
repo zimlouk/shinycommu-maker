@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -13,8 +14,15 @@ import { createProject, importScenario, upgradeProject, viewerRows } from '../co
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STUDIO_DIR = path.resolve(__dirname, '..');
 const WORKSPACE_DIR = path.resolve(STUDIO_DIR, '..', '..');
-const MANO_SCPACK = path.join(WORKSPACE_DIR, 'tools', 'shinycolors-story-player-and-studio-main', 'projects_workspace', 'mano_seiseki_broadcast.scpack');
-const NANAKUSA_SCPACK = path.join(WORKSPACE_DIR, 'tools', 'shinycolors-story-player-and-studio-main', 'projects_workspace', 'proj_mwqs36s3.scpack');
+function resolveLegacyScpack(name) {
+  const candidates = [
+    path.join(WORKSPACE_DIR, 'backups', 'legacy', 'shinycolors-story-player-and-studio-main', 'projects_workspace', name),
+    path.join(WORKSPACE_DIR, 'tools', 'shinycolors-story-player-and-studio-main', 'projects_workspace', name),
+  ];
+  return candidates.find(p => existsSync(path.join(p, 'pack.json'))) || candidates[0];
+}
+const MANO_SCPACK = resolveLegacyScpack('mano_seiseki_broadcast.scpack');
+const NANAKUSA_SCPACK = resolveLegacyScpack('proj_mwqs36s3.scpack');
 
 test('v1 project auto-upgrades cleanly to v2 with stable uids', () => {
   const v1 = {

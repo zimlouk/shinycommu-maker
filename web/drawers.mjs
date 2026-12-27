@@ -183,8 +183,8 @@ export function createDrawers(ctx) {
     const isOffline = /fetch|network|refused/i.test(String(err?.message || ''));
     container.innerHTML = `
       <div class="drawer-error-box">
-        <strong>${isOffline ? '无法连接本地 Studio 后端 (127.0.0.1:18897)' : '素材库加载失败'}</strong>
-        <span>${isOffline ? '本地服务可能已关闭或重启，请确认已运行 start-studio.bat 后重试。' : escapeHtml(err?.message || '未知错误')}</span>
+        <strong>${isOffline ? '无法连接本地 ShinyCommu Maker 后端 (127.0.0.1:18897)' : '素材库加载失败'}</strong>
+        <span>${isOffline ? '本地服务可能已关闭或重启，请确认已运行 start-commu-maker.bat 后重试。' : escapeHtml(err?.message || '未知错误')}</span>
         <div><button type="button" class="enza-btn compact" data-retry>重试加载</button></div>
       </div>
     `;

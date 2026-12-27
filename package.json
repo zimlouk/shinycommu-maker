@@ -1,6 +1,6 @@
 {
   "name": "shinycommu-maker",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "シャニマスコミュ制作器 (ShinyCommu Maker) — Zero-dependency enza THE iDOLM@STER SHINY COLORS visual scenario storyboard studio & local stdio MCP server powered by ShinyScenarioViewer.",
   "type": "module",
   "license": "AGPL-3.0-only",

@@ -11,7 +11,7 @@ import { ConflictError } from './core/project-store.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROTOCOL_VERSION = '2024-11-05';
-const SERVER_INFO = { name: 'shinycolors-studio', version: '2.0.0' };
+const SERVER_INFO = { name: 'shinycommu-maker', version: '2.0.0' };
 
 export const MCP_TOOLS = [
   {

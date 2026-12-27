@@ -521,6 +521,22 @@ export class AssetCatalog {
     return null;
   }
 
+  async _loadMetadataJson(filename) {
+    const fromMountMeta = await this._findFirstJsonInMounts(path.join('meta', filename));
+    if (fromMountMeta) return fromMountMeta;
+    const fromMountRoot = await this._findFirstJsonInMounts(filename);
+    if (fromMountRoot) return fromMountRoot;
+    if (this.studioRoot) {
+      const fromCoreData = await safeReadJson(path.join(this.studioRoot, 'core', 'data', filename));
+      if (fromCoreData) return fromCoreData;
+    }
+    if (this.legacyStudioDir) {
+      const fromLegacy = await safeReadJson(path.join(this.legacyStudioDir, 'studio', 'data', filename));
+      if (fromLegacy) return fromLegacy;
+    }
+    return null;
+  }
+
   async _scanCharacters() {
     const found = new Map();
     for (const mount of this.mounts) {
@@ -587,14 +603,14 @@ export class AssetCatalog {
       this._scanFilesWithExt('images/content/support_idols/card', /\.(?:jpg|jpeg|png|webp)$/i, { validateImage: true }),
       this._scanFilesWithExt('images/content/unit/logo_official', /\.(?:png|jpg|jpeg|webp)$/i, { validateImage: true }),
       this._scanCharacters(),
-      this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/asset_semantics.json')) : null,
+      this._loadMetadataJson('asset_semantics.json'),
       this._findFirstJsonInMounts('sounds/se/index.zh-CN.json'),
       this.neonSeLabelsPath ? safeReadJson(this.neonSeLabelsPath) : null,
       this.customSeLabelsPath ? safeReadJson(this.customSeLabelsPath) : null,
       this.fgLabelsPath ? safeReadJson(this.fgLabelsPath) : null,
       this.textFrameLabelsPath ? safeReadJson(this.textFrameLabelsPath) : null,
-      this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/idol_outfits.json')) : null,
-      this.legacyStudioDir ? safeReadJson(path.join(this.legacyStudioDir, 'studio/data/char_anim_combos.json')) : null,
+      this._loadMetadataJson('idol_outfits.json'),
+      this._loadMetadataJson('char_anim_combos.json'),
     ]);
 
     const bgSet = new Set(bgIds);

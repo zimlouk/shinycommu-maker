@@ -59,8 +59,8 @@
 
 ### 第 2 步：挂载素材并启动
 - **Windows 一键启动（最简单）**：
-  - 做法 1：把你的本地素材放进解压后的 `viewer/assets/`，然后**双击 `start-studio.bat`**，会自动启动服务并打开浏览器 `http://127.0.0.1:18897/`；
-  - 做法 2：不想复制素材？直接把你的 enza 素材文件夹**拖到 `start-studio.bat` 图标上松手**，会自动以 `--assets` 挂载并打开浏览器！
+  - 做法 1：把你的本地素材放进解压后的 `viewer/assets/`，然后**双击 `start-commu-maker.bat`**，会自动启动服务并打开浏览器 `http://127.0.0.1:18897/`；
+  - 做法 2：不想复制素材？直接把你的 enza 素材文件夹**拖到 `start-commu-maker.bat` 图标上松手**，会自动以 `--assets` 挂载并打开浏览器！
 - **命令行启动（Windows / macOS / Linux 通用）**：
   ```bash
   # 挂载单个素材目录（支持自动向下识别 assets/ 与 downloads/）
@@ -146,7 +146,7 @@
 ```json
 {
   "mcpServers": {
-    "shinycolors-studio": {
+    "shinycommu-maker": {
       "command": "node",
       "args": [
         "/path/to/shinycommu-maker/mcp.mjs"
@@ -179,7 +179,7 @@
 shinycommu-maker/
 ├── server.mjs               # HTTP API、SSE 广播、/viewer/ 零侵入代理
 ├── mcp.mjs                  # 原生 stdio JSON-RPC 2.0 MCP 服务
-├── start-studio.bat         # Windows 独立启动脚本
+├── start-commu-maker.bat    # Windows 独立启动脚本
 ├── core/                    # Web 工作台与 MCP 共享业务内核
 │   ├── schema.mjs           # 工程模型与兼容升级
 │   ├── scenario-model.mjs   # 按 uid 原子批改、累积舞台状态、AUTO 计时同步

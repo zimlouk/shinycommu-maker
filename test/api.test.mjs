@@ -8,10 +8,10 @@ import { createStudioServer } from '../server.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_VIEWER_DIR = path.resolve(__dirname, '..', 'viewer');
-const LEGACY_ASSETS_DIR = path.resolve(__dirname, '..', '..', 'ShinyScenarioViewer-1.1', 'assets');
+const WORKSPACE_ASSETS_DIR = path.resolve(__dirname, '..', '..', '..', 'assets', 'enza-assets');
 
 async function resolveTestViewerDir(tmpDir) {
-  const hasRealAssets = Boolean(await stat(path.join(LEGACY_ASSETS_DIR, 'images', 'event', 'bg')).catch(() => null));
+  const hasRealAssets = Boolean(await stat(path.join(WORKSPACE_ASSETS_DIR, 'images', 'event', 'bg')).catch(() => null));
   if (hasRealAssets && await stat(path.join(DEFAULT_VIEWER_DIR, 'index.html')).catch(() => null)) {
     return { viewerDir: DEFAULT_VIEWER_DIR, extraAssets: [], hasRealAssets: true };
   }
