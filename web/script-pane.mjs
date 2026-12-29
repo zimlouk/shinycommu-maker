@@ -204,6 +204,8 @@ export function createScriptPane(ctx) {
   const btnBatchMerge = document.getElementById('btn-batch-merge');
   const btnRowPrevMove = document.getElementById('btn-row-prev-move');
   const btnRowNextMove = document.getElementById('btn-row-next-move');
+  const btnRowSplit = document.getElementById('btn-row-split');
+  const btnRowDelete = document.getElementById('btn-row-delete');
 
   // Collapsible Right enza Side Panel (Deep Inspector OR Scenario Log)
   const sideDock = document.getElementById('side-dock');
@@ -689,12 +691,474 @@ export function createScriptPane(ctx) {
   }
 
   // ── 2. Act Tabs & Horizontal enza Storyboard Filmstrip ──────
+  let activeActDrag = null;
+  let suppressActClickUntil = 0;
+  let activeCardDrag = null;
+  let suppressCardClickUntil = 0;
+  let pendingRenderAfterDrag = false;
+
+  function flushPendingRenderAfterDrag() {
+    if (!pendingRenderAfterDrag || activeCardDrag || activeActDrag) return;
+    pendingRenderAfterDrag = false;
+    renderFilmstrip({ scrollToSelected: false, keepDom: true });
+  }
+
+  function cleanupCardDrag() {
+    if (!activeCardDrag) return;
+    const drag = activeCardDrag;
+    activeCardDrag = null;
+    if (drag.holdTimer) clearTimeout(drag.holdTimer);
+    if (drag.autoScrollRaf) cancelAnimationFrame(drag.autoScrollRaf);
+    window.removeEventListener('pointermove', drag.onMove, true);
+    window.removeEventListener('pointerup', drag.onUp, true);
+    window.removeEventListener('pointercancel', drag.onCancel, true);
+    window.removeEventListener('keydown', drag.onKeyDown, true);
+    window.removeEventListener('blur', drag.onCancel);
+    drag.ghost?.remove();
+    document.body.classList.remove('is-dragging-card');
+    filmstripEl.classList.remove('is-reordering');
+    for (const el of filmstripEl.querySelectorAll('.film-card')) {
+      el.classList.remove('is-drag-source', 'is-drop-before', 'is-drop-after', 'is-hold-arming');
+    }
+    for (const el of actTabsEl.querySelectorAll('.act-tab-wrap')) {
+      el.classList.remove('is-row-drop-target');
+    }
+  }
+
+  function beginCardLongPress(ev, entry, card, summaryTitle, speakerLabel) {
+    if (ev.button !== 0 || ev.ctrlKey || ev.metaKey || ev.shiftKey) return;
+    if (ev.target?.closest?.('.film-idx-pill, input, button')) return;
+    const project = ctx.getProject();
+    if (!project) return;
+    const act = project.acts.find(a => a.id === entry.actId);
+    if (!act) return;
+    const canMove = act.rows.length > 1 || project.acts.length > 1;
+    cleanupCardDrag();
+
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+    const pointerType = ev.pointerType || 'mouse';
+    let lastClientX = startX;
+    let lastClientY = startY;
+    let active = false;
+    let targetRowIndex = entry.rowIndex;
+    let hoverCrossActId = null;
+
+    const drag = {
+      holdTimer: null,
+      autoScrollRaf: 0,
+      ghost: null,
+      offsetX: 0,
+      offsetY: 0,
+      onMove: null,
+      onUp: null,
+      onCancel: null,
+      onKeyDown: null,
+    };
+
+    const clearIndicators = () => {
+      for (const el of filmstripEl.querySelectorAll('.film-card')) {
+        el.classList.remove('is-drop-before', 'is-drop-after');
+      }
+      for (const el of actTabsEl.querySelectorAll('.act-tab-wrap')) {
+        el.classList.remove('is-row-drop-target');
+      }
+    };
+
+    const computeDropTarget = (clientX, clientY) => {
+      clearIndicators();
+      hoverCrossActId = null;
+
+      // Allow dropping a card directly onto another act tab to move it across acts
+      for (const wrapEl of actTabsEl.querySelectorAll('.act-tab-wrap[data-act-id]')) {
+        const aid = wrapEl.dataset.actId;
+        if (!aid || aid === entry.actId) continue;
+        const r = wrapEl.getBoundingClientRect();
+        if (clientX >= r.left - 4 && clientX <= r.right + 4 && clientY >= r.top - 8 && clientY <= r.bottom + 8) {
+          hoverCrossActId = aid;
+          wrapEl.classList.add('is-row-drop-target');
+          return entry.rowIndex;
+        }
+      }
+
+      // If pointer is dragged far above the act tabs / dock (e.g. over the stage), cancel drop cleanly
+      const tabsRect = actTabsEl.getBoundingClientRect();
+      if (tabsRect.height > 0 && clientY < tabsRect.top - 24) {
+        return entry.rowIndex;
+      }
+
+      const cards = [...filmstripEl.querySelectorAll('.film-card[data-uid]')];
+      if (!cards.length) return entry.rowIndex;
+
+      let rawSlot = cards.length;
+      for (let i = 0; i < cards.length; i += 1) {
+        const r = cards[i].getBoundingClientRect();
+        const mid = r.left + r.width / 2;
+        if (clientX < mid) {
+          rawSlot = i;
+          break;
+        }
+      }
+
+      if (rawSlot < cards.length) {
+        if (rawSlot !== entry.rowIndex && rawSlot !== entry.rowIndex + 1) {
+          cards[rawSlot].classList.add('is-drop-before');
+        }
+      } else if (cards.length > 0 && entry.rowIndex !== cards.length - 1) {
+        cards[cards.length - 1].classList.add('is-drop-after');
+      }
+
+      return rawSlot > entry.rowIndex ? rawSlot - 1 : rawSlot;
+    };
+
+    const stepAutoScroll = () => {
+      if (!active || !activeCardDrag) return;
+      if (!hoverCrossActId) {
+        const box = filmstripEl.getBoundingClientRect();
+        const edge = 68;
+        if (lastClientX < box.left + edge) {
+          const speed = Math.max(6, Math.round(((box.left + edge - lastClientX) / edge) * 18));
+          filmstripEl.scrollLeft -= speed;
+          targetRowIndex = computeDropTarget(lastClientX, lastClientY);
+        } else if (lastClientX > box.right - edge) {
+          const speed = Math.max(6, Math.round(((lastClientX - (box.right - edge)) / edge) * 18));
+          filmstripEl.scrollLeft += speed;
+          targetRowIndex = computeDropTarget(lastClientX, lastClientY);
+        }
+      }
+      drag.autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+    };
+
+    const activateDrag = () => {
+      if (active) return;
+      active = true;
+      if (drag.holdTimer) {
+        clearTimeout(drag.holdTimer);
+        drag.holdTimer = null;
+      }
+      card.classList.remove('is-hold-arming');
+      suppressCardClickUntil = Date.now() + 450;
+
+      // Visually highlight as selected immediately on long-press
+      for (const el of filmstripEl.querySelectorAll('.film-card[data-selected="true"]')) {
+        if (el !== card) delete el.dataset.selected;
+      }
+      card.dataset.selected = 'true';
+
+      if (!canMove) return;
+
+      const rect = card.getBoundingClientRect();
+      const ghost = document.createElement('div');
+      ghost.className = 'film-card-drag-ghost';
+      ghost.innerHTML = `
+        <div class="film-ghost-head">
+          <span class="film-ghost-idx">#${entry.flatIndex + 1}</span>
+          <span class="film-ghost-speaker">${escapeHtml(speakerLabel)}</span>
+        </div>
+        <div class="film-ghost-text">${escapeHtml(summaryTitle)}</div>
+      `;
+      drag.offsetX = Math.min(Math.max(lastClientX - rect.left, 28), Math.max(28, rect.width - 28));
+      drag.offsetY = Math.min(Math.max(lastClientY - rect.top, 20), Math.max(20, rect.height - 20));
+      ghost.style.width = `${Math.round(rect.width)}px`;
+      ghost.style.left = `${Math.round(lastClientX - drag.offsetX)}px`;
+      ghost.style.top = `${Math.round(lastClientY - drag.offsetY)}px`;
+      document.body.appendChild(ghost);
+      drag.ghost = ghost;
+
+      card.classList.add('is-drag-source');
+      filmstripEl.classList.add('is-reordering');
+      document.body.classList.add('is-dragging-card');
+      targetRowIndex = computeDropTarget(lastClientX, lastClientY);
+      drag.autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+    };
+
+    drag.onMove = moveEv => {
+      lastClientX = moveEv.clientX;
+      lastClientY = moveEv.clientY;
+      if (!active) {
+        const dx = moveEv.clientX - startX;
+        const dy = moveEv.clientY - startY;
+        const dist = Math.hypot(dx, dy);
+        const horizActivate = Math.abs(dx) >= 10 && Math.abs(dx) > Math.abs(dy) * 1.25;
+        const upCrossActActivate = project.acts.length > 1 && dy <= -10 && Math.abs(dy) >= Math.abs(dx) * 0.6;
+        if (canMove && pointerType === 'mouse' && (horizActivate || upCrossActActivate)) {
+          moveEv.preventDefault();
+          activateDrag();
+        } else if (dist > 10) {
+          cleanupCardDrag();
+          flushPendingRenderAfterDrag();
+        }
+        return;
+      }
+      moveEv.preventDefault();
+      if (drag.ghost) {
+        drag.ghost.style.left = `${Math.round(moveEv.clientX - drag.offsetX)}px`;
+        drag.ghost.style.top = `${Math.round(moveEv.clientY - drag.offsetY)}px`;
+      }
+      if (canMove) {
+        targetRowIndex = computeDropTarget(moveEv.clientX, moveEv.clientY);
+      }
+    };
+
+    drag.onUp = () => {
+      const wasActive = active;
+      const finalTargetIdx = targetRowIndex;
+      const crossAct = hoverCrossActId;
+      cleanupCardDrag();
+      if (!wasActive) {
+        flushPendingRenderAfterDrag();
+        return;
+      }
+      suppressCardClickUntil = Date.now() + 350;
+      if (crossAct) {
+        pendingRenderAfterDrag = false;
+        ctx.moveRowTo?.(entry.uid, crossAct, null);
+      } else if (canMove && finalTargetIdx !== entry.rowIndex) {
+        pendingRenderAfterDrag = false;
+        ctx.moveRowTo?.(entry.uid, entry.actId, finalTargetIdx);
+      } else {
+        pendingRenderAfterDrag = false;
+        ctx.selectRowByUid(entry.uid);
+      }
+    };
+
+    drag.onCancel = () => {
+      const wasActive = active;
+      cleanupCardDrag();
+      if (wasActive) {
+        pendingRenderAfterDrag = false;
+        suppressCardClickUntil = Date.now() + 300;
+        renderFilmstrip({ scrollToSelected: false });
+      } else {
+        flushPendingRenderAfterDrag();
+      }
+    };
+
+    drag.onKeyDown = keyEv => {
+      if (keyEv.key === 'Escape' && active) {
+        keyEv.preventDefault();
+        keyEv.stopPropagation();
+        drag.onCancel();
+      }
+    };
+
+    activeCardDrag = drag;
+    if (canMove) card.classList.add('is-hold-arming');
+    drag.holdTimer = setTimeout(activateDrag, 220);
+    window.addEventListener('pointermove', drag.onMove, true);
+    window.addEventListener('pointerup', drag.onUp, true);
+    window.addEventListener('pointercancel', drag.onCancel, true);
+    window.addEventListener('keydown', drag.onKeyDown, true);
+    window.addEventListener('blur', drag.onCancel);
+  }
+
+  function cleanupActDrag() {
+    if (!activeActDrag) return;
+    const drag = activeActDrag;
+    activeActDrag = null;
+    if (drag.holdTimer) clearTimeout(drag.holdTimer);
+    if (drag.autoScrollRaf) cancelAnimationFrame(drag.autoScrollRaf);
+    window.removeEventListener('pointermove', drag.onMove, true);
+    window.removeEventListener('pointerup', drag.onUp, true);
+    window.removeEventListener('pointercancel', drag.onCancel, true);
+    window.removeEventListener('keydown', drag.onKeyDown, true);
+    window.removeEventListener('blur', drag.onCancel);
+    drag.ghost?.remove();
+    document.body.classList.remove('is-dragging-act');
+    actTabsEl.classList.remove('is-reordering');
+    for (const el of actTabsEl.querySelectorAll('.act-tab-wrap')) {
+      el.classList.remove('is-drag-source', 'is-drop-before', 'is-drop-after');
+    }
+    drag.btnEl?.classList.remove('is-hold-arming');
+  }
+
+  function beginActLongPress(ev, act, actIndex, wrap, btn) {
+    if (ev.button !== 0 || editingActId) return;
+    const project = ctx.getProject();
+    if (!project || project.acts.length < 1) return;
+    cleanupActDrag();
+
+    const canReorder = project.acts.length > 1;
+    const startX = ev.clientX;
+    const startY = ev.clientY;
+    const pointerType = ev.pointerType || 'mouse';
+    let lastClientX = startX;
+    let active = false;
+    let targetIndex = actIndex;
+
+    const drag = {
+      holdTimer: null,
+      autoScrollRaf: 0,
+      ghost: null,
+      btnEl: btn,
+      offsetX: 0,
+      ghostTop: 0,
+      onMove: null,
+      onUp: null,
+      onCancel: null,
+      onKeyDown: null,
+    };
+
+    const clearDropIndicators = () => {
+      for (const el of actTabsEl.querySelectorAll('.act-tab-wrap')) {
+        el.classList.remove('is-drop-before', 'is-drop-after');
+      }
+    };
+
+    const computeDropTarget = clientX => {
+      const wraps = [...actTabsEl.querySelectorAll('.act-tab-wrap[data-act-id]')];
+      clearDropIndicators();
+      if (!wraps.length) return actIndex;
+
+      let rawSlot = wraps.length;
+      for (let i = 0; i < wraps.length; i += 1) {
+        const r = wraps[i].getBoundingClientRect();
+        const mid = r.left + r.width / 2;
+        if (clientX < mid) {
+          rawSlot = i;
+          break;
+        }
+      }
+
+      if (rawSlot < wraps.length) {
+        if (rawSlot !== actIndex && rawSlot !== actIndex + 1) {
+          wraps[rawSlot].classList.add('is-drop-before');
+        }
+      } else if (wraps.length > 0 && actIndex !== wraps.length - 1) {
+        wraps[wraps.length - 1].classList.add('is-drop-after');
+      }
+
+      return rawSlot > actIndex ? rawSlot - 1 : rawSlot;
+    };
+
+    const stepAutoScroll = () => {
+      if (!active || !activeActDrag) return;
+      const box = actTabsEl.getBoundingClientRect();
+      const edge = 36;
+      if (lastClientX < box.left + edge) {
+        actTabsEl.scrollLeft -= 8;
+        targetIndex = computeDropTarget(lastClientX);
+      } else if (lastClientX > box.right - edge) {
+        actTabsEl.scrollLeft += 8;
+        targetIndex = computeDropTarget(lastClientX);
+      }
+      drag.autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+    };
+
+    const activateDrag = () => {
+      if (active) return;
+      active = true;
+      if (drag.holdTimer) {
+        clearTimeout(drag.holdTimer);
+        drag.holdTimer = null;
+      }
+      btn.classList.remove('is-hold-arming');
+      suppressActClickUntil = Date.now() + 450;
+
+      if (!canReorder) return;
+
+      const btnRect = btn.getBoundingClientRect();
+      const ghost = document.createElement('div');
+      ghost.className = 'act-tab-drag-ghost';
+      ghost.innerHTML = `<span class="act-drag-grip" aria-hidden="true">⋮⋮</span><span>${escapeHtml(act.name)}</span><span class="act-drag-count">${act.rows.length}</span>`;
+      drag.offsetX = Math.min(Math.max(lastClientX - btnRect.left, 18), Math.max(18, btnRect.width - 18));
+      drag.ghostTop = Math.round(btnRect.top - 4);
+      ghost.style.left = `${Math.round(lastClientX - drag.offsetX)}px`;
+      ghost.style.top = `${drag.ghostTop}px`;
+      document.body.appendChild(ghost);
+      drag.ghost = ghost;
+
+      wrap.classList.add('is-drag-source');
+      actTabsEl.classList.add('is-reordering');
+      document.body.classList.add('is-dragging-act');
+      targetIndex = computeDropTarget(lastClientX);
+      drag.autoScrollRaf = requestAnimationFrame(stepAutoScroll);
+    };
+
+    drag.onMove = moveEv => {
+      lastClientX = moveEv.clientX;
+      if (!active) {
+        const dx = moveEv.clientX - startX;
+        const dy = moveEv.clientY - startY;
+        const dist = Math.hypot(dx, dy);
+        if (canReorder && pointerType === 'mouse' && Math.abs(dx) >= 8 && Math.abs(dx) > Math.abs(dy) * 1.35) {
+          moveEv.preventDefault();
+          activateDrag();
+        } else if (dist > 8) {
+          cleanupActDrag();
+          flushPendingRenderAfterDrag();
+        }
+        return;
+      }
+      moveEv.preventDefault();
+      if (drag.ghost) {
+        drag.ghost.style.left = `${Math.round(moveEv.clientX - drag.offsetX)}px`;
+        drag.ghost.style.top = `${drag.ghostTop}px`;
+      }
+      if (canReorder) {
+        targetIndex = computeDropTarget(moveEv.clientX);
+      }
+    };
+
+    drag.onUp = () => {
+      const wasActive = active;
+      const finalTarget = targetIndex;
+      cleanupActDrag();
+      if (!wasActive) {
+        flushPendingRenderAfterDrag();
+        return;
+      }
+      suppressActClickUntil = Date.now() + 350;
+      if (canReorder && finalTarget !== actIndex) {
+        pendingRenderAfterDrag = false;
+        ctx.reorderAct?.(act.id, finalTarget);
+      } else if (act.id !== ctx.getActiveActId()) {
+        pendingRenderAfterDrag = false;
+        ctx.selectAct(act.id);
+      } else {
+        renderActs();
+        flushPendingRenderAfterDrag();
+      }
+    };
+
+    drag.onCancel = () => {
+      const wasActive = active;
+      cleanupActDrag();
+      if (wasActive) {
+        suppressActClickUntil = Date.now() + 300;
+        renderActs();
+        flushPendingRenderAfterDrag();
+      } else {
+        flushPendingRenderAfterDrag();
+      }
+    };
+
+    drag.onKeyDown = keyEv => {
+      if (keyEv.key === 'Escape' && active) {
+        keyEv.preventDefault();
+        keyEv.stopPropagation();
+        drag.onCancel();
+      }
+    };
+
+    activeActDrag = drag;
+    if (canReorder) btn.classList.add('is-hold-arming');
+    drag.holdTimer = setTimeout(activateDrag, 220);
+    window.addEventListener('pointermove', drag.onMove, true);
+    window.addEventListener('pointerup', drag.onUp, true);
+    window.addEventListener('pointercancel', drag.onCancel, true);
+    window.addEventListener('keydown', drag.onKeyDown, true);
+    window.addEventListener('blur', drag.onCancel);
+  }
+
   function startActRename(actId) {
+    cleanupActDrag();
     editingActId = actId;
     renderActs();
   }
 
   function renderActs() {
+    cleanupActDrag();
     const project = ctx.getProject();
     if (!project) return;
     const activeActId = ctx.getActiveActId();
@@ -704,10 +1168,13 @@ export function createScriptPane(ctx) {
     }
     actTabsEl.innerHTML = '';
 
-    for (const act of project.acts) {
+    for (let actIdx = 0; actIdx < project.acts.length; actIdx += 1) {
+      const act = project.acts[actIdx];
       const isSelected = act.id === activeActId;
       const wrap = document.createElement('div');
       wrap.className = 'act-tab-wrap';
+      wrap.dataset.actId = act.id;
+      wrap.dataset.actIndex = String(actIdx);
 
       if (act.id === editingActId) {
         const form = document.createElement('div');
@@ -763,9 +1230,18 @@ export function createScriptPane(ctx) {
       btn.className = 'act-tab';
       btn.role = 'tab';
       btn.setAttribute('aria-selected', String(isSelected));
-      btn.title = isRhythm ? `点击定位到「${act.name}」在全剧总轨的起点（双击可改名）` : `点击切换到「${act.name}」（双击可改名）`;
+      const dragHint = project.acts.length > 1 ? ' · 长按或拖动可调整顺序' : '';
+      btn.title = isRhythm
+        ? `点击定位到「${act.name}」在全剧总轨的起点（双击改名${dragHint}）`
+        : `点击切换到「${act.name}」（双击改名${dragHint}）`;
       btn.innerHTML = `<span>${escapeHtml(act.name)}</span><span style="opacity:.7;font-size:10.5px">${act.rows.length}</span>`;
-      btn.addEventListener('click', () => {
+      btn.addEventListener('pointerdown', ev => beginActLongPress(ev, act, actIdx, wrap, btn));
+      btn.addEventListener('click', ev => {
+        if (Date.now() < suppressActClickUntil) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          return;
+        }
         if (act.id === ctx.getActiveActId()) {
           if (ctx.getDockMode?.() === 'rhythm') ctx.scrollRhythmToAct?.(act.id);
           return;
@@ -773,7 +1249,9 @@ export function createScriptPane(ctx) {
         ctx.selectAct(act.id);
       });
       btn.addEventListener('dblclick', ev => {
+        if (Date.now() < suppressActClickUntil) return;
         ev.stopPropagation();
+        cleanupActDrag();
         startActRename(act.id);
       });
       wrap.appendChild(btn);
@@ -841,6 +1319,11 @@ export function createScriptPane(ctx) {
   }
 
   function renderFilmstrip({ scrollToSelected = false, keepDom = false } = {}) {
+    if (keepDom && (activeCardDrag || activeActDrag)) {
+      pendingRenderAfterDrag = true;
+      return;
+    }
+    cleanupCardDrag();
     const project = ctx.getProject();
     if (!project) return;
     renderActs();
@@ -853,6 +1336,8 @@ export function createScriptPane(ctx) {
     const selRowIdx = flat.findIndex(e => e.uid === selectedUid);
     if (btnRowPrevMove) btnRowPrevMove.disabled = selRowIdx <= 0;
     if (btnRowNextMove) btnRowNextMove.disabled = selRowIdx < 0 || selRowIdx >= flat.length - 1;
+    if (btnRowSplit) btnRowSplit.disabled = !selectedUid;
+    if (btnRowDelete) btnRowDelete.disabled = !selectedUid;
     const multi = ctx.getMultiSelectedUids();
     const playingFlat = ctx.getPlayingFlatIndex();
     const contextKey = `${project.id}:${activeActId}`;
@@ -931,21 +1416,24 @@ export function createScriptPane(ctx) {
         tags.push(`<span class="cue-tag ${hasErr ? 'err' : 'warn'}">${hasErr ? '错' : '警'}${issues.length}</span>`);
       }
 
+      const speakerLabel = row.speaker || (dialogue(row) ? '旁白' : '演出');
+      const summaryTitle = ja || summarizeCue(row, project);
+
       card.innerHTML = `
         <div class="film-card-top">
-          ${effBg ? `<img class="film-card-bg" src="${bgThumbUrl(effBg)}" alt="" loading="lazy">` : ''}
+          ${effBg ? `<img class="film-card-bg" src="${bgThumbUrl(effBg)}" alt="" loading="lazy" draggable="false">` : ''}
           ${effCurtain ? `<div class="film-card-curtain" style="background:${escapeHtml(effCurtain.color)};opacity:${effCurtain.alpha}"></div>` : ''}
           <div class="film-card-overlay">
             <label class="film-idx-pill" title="勾选以多选批处理">
               <input type="checkbox" ${multi.has(entry.uid) ? 'checked' : ''} aria-label="多选第 ${entry.flatIndex + 1} 行">
               <span>${entry.flatIndex + 1}</span>
             </label>
-            <span class="film-speaker-badge">${escapeHtml(row.speaker || (dialogue(row) ? '旁白' : '演出'))}</span>
+            <span class="film-speaker-badge">${escapeHtml(speakerLabel)}</span>
           </div>
         </div>
         <div class="film-card-body">
           <div>
-            <div class="film-ja">${escapeHtml(ja || summarizeCue(row, project))}</div>
+            <div class="film-ja">${escapeHtml(summaryTitle)}</div>
             ${cn ? `<div class="film-cn">${escapeHtml(cn)}</div>` : ''}
           </div>
           ${tags.length ? `<div class="film-tags">${tags.join('')}</div>` : ''}
@@ -958,7 +1446,17 @@ export function createScriptPane(ctx) {
         ctx.toggleMultiSelect(entry.uid);
       });
 
+      card.addEventListener('pointerdown', ev => beginCardLongPress(ev, entry, card, summaryTitle, speakerLabel));
+      card.addEventListener('dragstart', ev => {
+        if (!ev.dataTransfer?.types?.includes('Files')) ev.preventDefault();
+      });
+
       card.addEventListener('click', ev => {
+        if (Date.now() < suppressCardClickUntil) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          return;
+        }
         if (ev.ctrlKey || ev.metaKey) {
           ctx.toggleMultiSelect(entry.uid);
           return;

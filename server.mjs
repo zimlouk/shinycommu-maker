@@ -83,9 +83,11 @@ async function serveFile(req, res, file, extraHeaders = {}) {
   }
   if (!meta.isFile()) return false;
 
+  const ext = path.extname(file).toLowerCase();
+  const isCodeFile = ext === '.html' || ext === '.js' || ext === '.mjs' || ext === '.css';
   const headers = {
-    'Content-Type': MIME_TYPES[path.extname(file).toLowerCase()] || 'application/octet-stream',
-    'Cache-Control': 'no-cache',
+    'Content-Type': MIME_TYPES[ext] || 'application/octet-stream',
+    'Cache-Control': isCodeFile ? 'no-store' : 'no-cache',
     'Accept-Ranges': 'bytes',
     'X-Content-Type-Options': 'nosniff',
     ...extraHeaders,
@@ -314,9 +316,12 @@ export function createStudioServer(options = {}) {
       const result = await runtime.catalog.search({
         type: url.searchParams.get('type') || 'bg',
         query: url.searchParams.get('query') ?? url.searchParams.get('q') ?? '',
+        kind: url.searchParams.get('kind') || '',
         category: url.searchParams.get('category') || '',
         timeOfDay: url.searchParams.get('timeOfDay') || '',
         emotion: url.searchParams.get('emotion') || '',
+        tempo: url.searchParams.get('tempo') || '',
+        intro: url.searchParams.get('intro') || '',
         character: url.searchParams.get('character') || '',
         unit: url.searchParams.get('unit') || '',
         project,
@@ -338,6 +343,16 @@ export function createStudioServer(options = {}) {
       const body = await readJsonBody(req, 64 * 1024);
       const saved = await runtime.catalog.saveCustomSeLabel(body.id, {
         label: body.label,
+        category: body.category || null,
+      });
+      return reply(res, 200, { ok: true, ...saved });
+    }
+
+    if (req.method === 'PUT' && pathname === '/api/assets/bgm-label') {
+      const body = await readJsonBody(req, 64 * 1024);
+      const saved = await runtime.catalog.saveCustomBgmLabel(body.id, {
+        label: body.label,
+        kind: body.kind || null,
         category: body.category || null,
       });
       return reply(res, 200, { ok: true, ...saved });

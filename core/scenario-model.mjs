@@ -155,7 +155,9 @@ export function applyMutations(project, operations) {
       case 'reorder_act': {
         const target = findActById(next, op.actId);
         if (!target) throw new Error(`找不到幕：${op.actId}`);
-        const toIndex = Math.max(0, Math.min(next.acts.length - 1, Number(op.toIndex)));
+        const rawToIndex = Number(op.toIndex);
+        if (!Number.isFinite(rawToIndex)) throw new Error('reorder_act 需要有效的整数 toIndex');
+        const toIndex = Math.max(0, Math.min(next.acts.length - 1, Math.trunc(rawToIndex)));
         const [removed] = next.acts.splice(target.actIndex, 1);
         next.acts.splice(toIndex, 0, removed);
         break;
@@ -522,8 +524,8 @@ export function computeStageStateAt(project, targetFlatIndex) {
       textFrame: '001',
       bgm: null,
       bgmLoop: true,
-      characters: {},
-      curtains: {},
+      activeCharacters: [],
+      curtains: [],
       currentRow: null,
     };
   }

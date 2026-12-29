@@ -346,16 +346,39 @@ const BG_CATEGORY_LABELS = {
 
 const BG_CATEGORY_ORDER = Object.keys(BG_CATEGORY_LABELS);
 
-const BGM_EMOTION_LABELS = {
+const BGM_KIND_LABELS = {
   custom: '工程自制',
-  calm: '日常 / 平静',
-  happy: '欢快 / 明亮',
-  sad: '抒情 / 忧伤',
-  surprised: '惊讶 / 动感',
-  angry: '紧张 / 冲突',
-  shy: '害羞 / 柔情',
-  thinking: '思索 / 沉静',
-  unknown: '其他',
+  music: '旋律配乐',
+  ambient: '环境循环',
+  special: '特殊 / 空白',
+  unclassified: '未标注',
+};
+
+const BGM_KIND_ORDER = ['custom', 'music', 'ambient', 'special', 'unclassified'];
+const BGM_EDITABLE_KINDS = new Set(['music', 'ambient', 'special', 'unclassified']);
+const FORBIDDEN_RECORD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+const BGM_TEMPO_LABELS = {
+  slow: '慢速',
+  medium: '中速',
+  fast: '快节奏',
+  free: '自由散板',
+};
+
+const BGM_INTRO_LABELS = {
+  soft_fade: '柔入',
+  direct: '直入',
+  strong: '强起',
+};
+
+const BGM_LEGACY_EMOTION_MAP = {
+  calm: ['日常 / 轻松', '沉静 / 思索', '温暖 / 治愈'],
+  happy: ['欢快 / 活力', '日常 / 轻松'],
+  sad: ['抒情 / 忧伤'],
+  thinking: ['沉静 / 思索', '神秘 / 悬疑'],
+  angry: ['紧张 / 冲突', '燃向 / 舞台'],
+  surprised: ['紧张 / 冲突', '欢快 / 活力'],
+  shy: ['温暖 / 治愈', '抒情 / 忧伤'],
 };
 
 const TOD_LABELS = {
@@ -432,6 +455,10 @@ export class AssetCatalog {
     return this.studioRoot ? path.join(this.studioRoot, 'core', 'data', 'se_neon_labels.json') : null;
   }
 
+  get neonBgmLabelsPath() {
+    return this.studioRoot ? path.join(this.studioRoot, 'core', 'data', 'bgm_neon_labels.json') : null;
+  }
+
   get fgLabelsPath() {
     return this.studioRoot ? path.join(this.studioRoot, 'core', 'data', 'fg_labels.json') : null;
   }
@@ -444,11 +471,43 @@ export class AssetCatalog {
     return this.dataDir ? path.join(this.dataDir, 'se_custom_labels.json') : null;
   }
 
+  get customBgmLabelsPath() {
+    return this.dataDir ? path.join(this.dataDir, 'bgm_custom_labels.json') : null;
+  }
+
+  async saveCustomBgmLabel(id, { label, kind = null, category = null } = {}) {
+    if (!this.customBgmLabelsPath) throw new Error('未配置 dataDir，无法保存自定义配乐标注');
+    const cleanId = String(id || '').trim();
+    const cleanLabel = String(label || '').trim();
+    if (!cleanId) throw new Error('缺少配乐 ID');
+    if (FORBIDDEN_RECORD_KEYS.has(cleanId)) throw new Error('无效的配乐 ID');
+    const existing = (await safeReadJson(this.customBgmLabelsPath)) || {};
+    if (!cleanLabel) {
+      delete existing[cleanId];
+    } else {
+      const cleanKind = kind ? String(kind).trim().toLowerCase() : null;
+      existing[cleanId] = {
+        label: cleanLabel,
+        ...(cleanKind && BGM_EDITABLE_KINDS.has(cleanKind) ? { kind: cleanKind } : {}),
+        ...(category ? { category: String(category).trim() } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+    }
+    await mkdir(path.dirname(this.customBgmLabelsPath), { recursive: true });
+    await writeFile(this.customBgmLabelsPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf8');
+    this.invalidate();
+    const idx = await this._loadIndex();
+    const hit = idx.bgmItems.find(x => x.id === cleanId) || null;
+    const entry = Object.hasOwn(existing, cleanId) ? existing[cleanId] : null;
+    return { id: cleanId, entry, resolvedLabel: hit?.zhLabel || entry?.label || `BGM ${cleanId}` };
+  }
+
   async saveCustomSeLabel(id, { label, category = null } = {}) {
     if (!this.customSeLabelsPath) throw new Error('未配置 dataDir，无法保存自定义音效标注');
     const cleanId = String(id || '').trim();
     const cleanLabel = String(label || '').trim();
     if (!cleanId) throw new Error('缺少音效 ID');
+    if (FORBIDDEN_RECORD_KEYS.has(cleanId)) throw new Error('无效的音效 ID');
     const existing = (await safeReadJson(this.customSeLabelsPath)) || {};
     if (!cleanLabel) {
       delete existing[cleanId];
@@ -462,7 +521,10 @@ export class AssetCatalog {
     await mkdir(path.dirname(this.customSeLabelsPath), { recursive: true });
     await writeFile(this.customSeLabelsPath, `${JSON.stringify(existing, null, 2)}\n`, 'utf8');
     this.invalidate();
-    return { id: cleanId, entry: existing[cleanId] || null };
+    const idx = await this._loadIndex();
+    const hit = idx.seItems.find(x => x.id === cleanId) || null;
+    const entry = Object.hasOwn(existing, cleanId) ? existing[cleanId] : null;
+    return { id: cleanId, entry, resolvedLabel: hit?.zhLabel || entry?.label || `SE ${cleanId}` };
   }
 
   invalidate() {
@@ -563,7 +625,12 @@ export class AssetCatalog {
 
   async _getSeLabelsMtimeKey() {
     const parts = [];
-    for (const p of [this.neonSeLabelsPath, this.customSeLabelsPath]) {
+    for (const p of [
+      this.neonSeLabelsPath,
+      this.customSeLabelsPath,
+      this.neonBgmLabelsPath,
+      this.customBgmLabelsPath,
+    ]) {
       if (!p) continue;
       const st = await stat(p).catch(() => null);
       parts.push(st ? `${st.mtimeMs}:${st.size}` : '0');
@@ -587,7 +654,7 @@ export class AssetCatalog {
     const [
       bgIds, bgmIds, seIds, fgIds, stillIds, textFrameIds, charIcons, subIcons,
       pIconFiles, sIconFiles, pCardFiles, sCardFiles, unitLogoFiles,
-      charMap, semantics, seZh, neonSe, customSe, fgLabelsDoc, tfLabelsDoc, idolOutfits, animCombos,
+      charMap, semantics, seZh, neonSe, customSe, neonBgm, customBgm, fgLabelsDoc, tfLabelsDoc, idolOutfits, animCombos,
     ] = await Promise.all([
       this._scanFiles(['images/event/bg', 'event/bg', 'bg', 'backgrounds'], /\.(?:jpg|jpeg|png|webp)$/i),
       this._scanFiles(['sounds/bgm', 'bgm'], /\.(?:m4a|mp3|ogg|wav)$/i),
@@ -607,6 +674,8 @@ export class AssetCatalog {
       this._findFirstJsonInMounts('sounds/se/index.zh-CN.json'),
       this.neonSeLabelsPath ? safeReadJson(this.neonSeLabelsPath) : null,
       this.customSeLabelsPath ? safeReadJson(this.customSeLabelsPath) : null,
+      this.neonBgmLabelsPath ? safeReadJson(this.neonBgmLabelsPath) : null,
+      this.customBgmLabelsPath ? safeReadJson(this.customBgmLabelsPath) : null,
       this.fgLabelsPath ? safeReadJson(this.fgLabelsPath) : null,
       this.textFrameLabelsPath ? safeReadJson(this.textFrameLabelsPath) : null,
       this._loadMetadataJson('idol_outfits.json'),
@@ -649,19 +718,85 @@ export class AssetCatalog {
       };
     });
 
-    // Enrich BGM list
-    const semBgm = semantics?.bgm || {};
+    // Enrich BGM list with clean 2-tier audio-verified priority (legacy asset_semantics.bgm stats dropped):
+    // 1) customBgm (user manual correction) > 2) neonBgm (Neon native audio listening + verified OST titles)
+    const neonBgmMap = neonBgm?.items || neonBgm || {};
+    const customBgmMap = customBgm || {};
     const bgmItems = bgmIds.map(id => {
-      const meta = semBgm[id];
+      const custom = Object.hasOwn(customBgmMap, id) ? customBgmMap[id] : null;
+      const neon = Object.hasOwn(neonBgmMap, id) ? neonBgmMap[id] : null;
+      const officialTitle = neon?.officialTitle ? String(neon.officialTitle).trim() : '';
+      const acousticDesc = neon?.label ? String(neon.label).trim() : '';
+      const rawKind = (custom?.kind && BGM_EDITABLE_KINDS.has(custom.kind) ? custom.kind : null) || neon?.kind || 'unclassified';
+      const kind = BGM_EDITABLE_KINDS.has(rawKind) ? rawKind : 'unclassified';
+      const category = custom?.category || neon?.category || '未分类';
+      const tempo = neon?.tempo || '';
+      const tempoLabel = BGM_TEMPO_LABELS[tempo] || '';
+      const intro = neon?.intro || '';
+      const introLabel = BGM_INTRO_LABELS[intro] || '';
+      const instruments = Array.isArray(neon?.instruments) ? neon.instruments : [];
+
+      let zhLabel = `BGM ${id}`;
+      let desc = '';
+      let status = 'unclassified';
+      let sourceLabel = '未标注';
+
+      if (custom?.label) {
+        zhLabel = custom.label;
+        desc = acousticDesc && acousticDesc !== custom.label ? acousticDesc : '';
+        status = 'user_verified';
+        sourceLabel = '人工校对';
+      } else if (officialTitle) {
+        zhLabel = officialTitle;
+        desc = acousticDesc;
+        status = 'ost_verified';
+        sourceLabel = neon?.ost || 'OST 原名';
+      } else if (acousticDesc) {
+        zhLabel = acousticDesc;
+        desc = '';
+        status = 'neon_audio';
+        sourceLabel = 'AI 听音';
+      }
+
+      const tags = [...new Set([
+        ...(Array.isArray(neon?.tags) ? neon.tags : []),
+        ...instruments,
+        ...(tempoLabel ? [tempoLabel] : []),
+        ...(introLabel ? [introLabel] : []),
+      ])];
+
       return {
         id,
-        zhLabel: meta?.zhLabel || `BGM ${id}`,
-        emotion: meta?.dominantEmotion || 'unknown',
-        tags: meta?.tags || [],
-        topUnits: meta?.topUnits || [],
-        usageCount: meta?.usageCount || 0,
+        zhLabel,
+        officialTitle: officialTitle || null,
+        desc,
+        kind,
+        kindLabel: BGM_KIND_LABELS[kind] || kind,
+        category,
+        emotion: kind === 'music' ? category : kind,
+        tempo: tempo || null,
+        tempoLabel,
+        intro: intro || null,
+        introLabel,
+        instruments,
+        seconds: neon?.seconds ?? null,
+        tags,
+        status,
+        sourceLabel,
+        ost: neon?.ost || null,
         audioUrl: `/viewer/assets/sounds/bgm/${encodeURIComponent(id)}.m4a`,
       };
+    });
+
+    const bgmIdTier = id => (/^\d{3}$/.test(id) ? 0 : (/^0\d{3}$/.test(id) ? 2 : 1));
+    bgmItems.sort((a, b) => {
+      const ka = BGM_KIND_ORDER.indexOf(a.kind);
+      const kb = BGM_KIND_ORDER.indexOf(b.kind);
+      if (ka !== kb) return (ka < 0 ? 99 : ka) - (kb < 0 ? 99 : kb);
+      const ta = bgmIdTier(a.id);
+      const tb = bgmIdTier(b.id);
+      if (ta !== tb) return ta - tb;
+      return a.id.localeCompare(b.id, 'en', { numeric: true });
     });
 
     // Enrich SE list with transparent 4-tier priority:
@@ -925,10 +1060,24 @@ export class AssetCatalog {
       .filter(id => bgTodCounts.has(id))
       .map(id => ({ id, label: TOD_LABELS[id] || id, count: bgTodCounts.get(id) }));
 
-    const bgmEmoCounts = countBy(bgmItems, i => i.emotion);
-    const bgmEmotionMeta = [...bgmEmoCounts.entries()]
+    const bgmKindCounts = countBy(bgmItems, i => i.kind);
+    const bgmKindMeta = BGM_KIND_ORDER
+      .filter(k => bgmKindCounts.has(k))
+      .map(id => ({ id, label: BGM_KIND_LABELS[id] || id, count: bgmKindCounts.get(id) }));
+
+    const bgmCatCounts = countBy(bgmItems, i => i.category);
+    const bgmCategoryMeta = [...bgmCatCounts.entries()]
       .sort((a, b) => b[1] - a[1])
-      .map(([id, count]) => ({ id, label: BGM_EMOTION_LABELS[id] || id, count }));
+      .map(([id, count]) => ({ id, label: id, count }));
+
+    const bgmCategoryMetaByKind = {};
+    for (const k of ['music', 'ambient', 'special', 'unclassified']) {
+      const subCounts = countBy(bgmItems.filter(i => i.kind === k), i => i.category);
+      bgmCategoryMetaByKind[k] = [...subCounts.entries()]
+        .sort((a, b) => b[1] - a[1])
+        .map(([id, count]) => ({ id, label: id, count }));
+    }
+    const bgmEmotionMeta = bgmCategoryMetaByKind.music?.length ? bgmCategoryMetaByKind.music : bgmCategoryMeta;
 
     const seCatCounts = countBy(seItems, i => i.category);
     const seCategoryMeta = [...seCatCounts.entries()]
@@ -1028,6 +1177,9 @@ export class AssetCatalog {
       seCategoryMeta,
       bgmEmotions: bgmEmotionMeta.map(x => x.id),
       bgmEmotionMeta,
+      bgmKindMeta,
+      bgmCategoryMeta,
+      bgmCategoryMetaByKind,
       diagnostics: {
         activeMounts,
         coreReady: missingCore.length === 0,
@@ -1093,9 +1245,12 @@ export class AssetCatalog {
   async search({
     type = 'bg',
     query = '',
+    kind = '',
     category = '',
     timeOfDay = '',
     emotion = '',
+    tempo = '',
+    intro = '',
     character = '',
     unit = '',
     project = null,
@@ -1150,36 +1305,108 @@ export class AssetCatalog {
       const custom = Object.entries(project?.media?.bgm || {}).map(([id, info]) => ({
         id,
         zhLabel: info.title || id,
+        officialTitle: null,
+        desc: '',
+        kind: 'custom',
+        kindLabel: '工程自制',
+        category: '工程自制',
         emotion: 'custom',
+        tempo: null,
+        tempoLabel: '',
+        intro: null,
+        introLabel: '',
+        instruments: [],
+        seconds: info.durationMs != null ? +(info.durationMs / 1000).toFixed(2) : null,
         tags: ['自定义', '工程配乐'],
-        topUnits: [],
-        usageCount: 999999,
+        status: 'custom',
+        sourceLabel: '工程自制',
+        ost: null,
         custom: true,
         once: Boolean(info.once),
         durationMs: info.durationMs ?? null,
         audioUrl: `/viewer/assets/sounds/bgm/${id.split('/').map(encodeURIComponent).join('/')}.m4a`,
       }));
       const pool = [...custom, ...idx.bgmItems];
+      const normKind = String(kind || '').trim().toLowerCase();
+      const rawCat = String(category || (emotion && emotion !== 'all' ? emotion : '')).trim();
+      const legacyCatTargets = rawCat && BGM_LEGACY_EMOTION_MAP[rawCat.toLowerCase()]
+        ? new Set(BGM_LEGACY_EMOTION_MAP[rawCat.toLowerCase()])
+        : null;
+      const normTempo = String(tempo || '').trim().toLowerCase();
+      const normIntro = String(intro || '').trim().toLowerCase();
+
       const scored = [];
-      for (const item of pool) {
-        if (emotion && emotion !== 'all' && item.emotion !== emotion) continue;
-        const emoZh = BGM_EMOTION_LABELS[item.emotion] || '';
-        const s = matchScore(tokens, [item.id, item.zhLabel, item.emotion, emoZh, ...item.tags, ...(item.topUnits || [])]);
-        if (s > 0) scored.push({ item, score: (item.custom ? 1e9 : 0) + s * 100000 + item.usageCount });
+      for (let i = 0; i < pool.length; i += 1) {
+        const item = pool[i];
+        if (normKind && normKind !== 'all' && item.kind !== normKind) continue;
+        if (rawCat && rawCat !== 'all') {
+          if (legacyCatTargets) {
+            if (!legacyCatTargets.has(item.category)) continue;
+          } else if (item.category !== rawCat) {
+            continue;
+          }
+        }
+        if (normTempo && normTempo !== 'all' && item.tempo !== normTempo) continue;
+        if (normIntro && normIntro !== 'all' && item.intro !== normIntro) continue;
+
+        const fields = [
+          item.id,
+          item.zhLabel,
+          item.officialTitle,
+          item.desc,
+          item.kind,
+          item.kindLabel,
+          item.category,
+          item.tempo,
+          item.tempoLabel,
+          item.intro,
+          item.introLabel,
+          ...(item.instruments || []),
+          ...(item.tags || []),
+        ];
+        const s = matchScore(tokens, fields);
+        if (s > 0) {
+          const directHit = tokens.length
+            ? (matchScore(tokens, [item.id, item.zhLabel, item.officialTitle]) > 0 ? 10
+              : (matchScore(tokens, [item.desc, item.category, ...(item.instruments || [])]) > 0 ? 5 : 1))
+            : 0;
+          scored.push({
+            item,
+            order: i,
+            score: (item.custom ? 1e10 : 0) + directHit * 1e6 + s * 1e4 - i,
+          });
+        }
       }
-      scored.sort((a, b) => b.score - a.score);
-      const emotionMeta = custom.length
-        ? [{ id: 'custom', label: '工程自制', count: custom.length }, ...idx.bgmEmotionMeta]
-        : idx.bgmEmotionMeta;
+      if (tokens.length) scored.sort((a, b) => b.score - a.score);
+
+      const kindMeta = custom.length
+        ? [{ id: 'custom', label: '工程自制', count: custom.length }, ...idx.bgmKindMeta]
+        : idx.bgmKindMeta;
+      const customCatEntry = custom.length
+        ? [{ id: '工程自制', label: '工程自制', count: custom.length }]
+        : [];
+      const allCategoryMeta = custom.length
+        ? [...customCatEntry, ...idx.bgmCategoryMeta]
+        : idx.bgmCategoryMeta;
+      const categoryMetaByKind = custom.length
+        ? { custom: customCatEntry, ...idx.bgmCategoryMetaByKind }
+        : idx.bgmCategoryMetaByKind;
+      const scopedCategoryMeta = (normKind && normKind !== 'all')
+        ? (categoryMetaByKind[normKind] || [])
+        : allCategoryMeta;
+
       return {
         type: 'bgm',
         total: scored.length,
         totalAll: pool.length,
-        emotions: idx.bgmEmotions,
-        emotionMeta,
+        kindMeta,
+        categoryMeta: scopedCategoryMeta,
+        categoryMetaByKind,
+        emotions: scopedCategoryMeta.map(x => x.id),
+        emotionMeta: scopedCategoryMeta,
         items: scored.slice(start, start + max).map(x => ({
           ...x.item,
-          emotionLabel: BGM_EMOTION_LABELS[x.item.emotion] || (x.item.emotion && x.item.emotion !== 'unknown' ? x.item.emotion : ''),
+          emotionLabel: x.item.category && x.item.category !== '未分类' ? x.item.category : '',
         })),
       };
     }

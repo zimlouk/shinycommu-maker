@@ -58,10 +58,14 @@
 
   <!-- SSE External Change Banner -->
   <div id="sse-banner" class="enza-sse-banner" role="alert" hidden>
-    <span id="sse-banner-text">外部协作工具更新了当前工程。</span>
+    <div class="sse-banner-lead">
+      <span class="sse-banner-badge" aria-hidden="true">⚠ 版本冲突</span>
+      <span id="sse-banner-text">外部协作工具更新了当前工程。</span>
+    </div>
     <div class="sse-banner-actions">
-      <button id="btn-sse-reload" class="enza-btn compact" type="button">载入最新版本</button>
-      <button id="btn-sse-dismiss" class="enza-btn compact" type="button">保留本地草稿</button>
+      <button id="btn-sse-reload" class="enza-btn-pink compact" type="button">载入最新版本</button>
+      <button id="btn-sse-review" class="enza-btn compact" type="button">查看处理弹窗</button>
+      <button id="btn-sse-dismiss" class="enza-btn compact" type="button">稍后</button>
     </div>
   </div>
 
@@ -196,6 +200,42 @@
       <div class="confirm-dialog-actions">
         <button id="btn-confirm-cancel" class="enza-btn" type="button">取消</button>
         <button id="btn-confirm-ok" class="enza-btn-pink" type="button">确定</button>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Prominent External Update / Revision Conflict Modal -->
+  <dialog id="conflict-dialog" class="enza-dialog enza-conflict-dialog" aria-labelledby="conflict-title">
+    <header class="enza-drawer-header conflict-dialog-header">
+      <div>
+        <span class="enza-capsule-tag conflict-tag" id="conflict-tag">⚠ 版本冲突提醒</span>
+        <h2 id="conflict-title">外部已更新当前工程</h2>
+      </div>
+      <button id="btn-conflict-close" class="enza-btn compact" type="button" aria-label="暂不处理">稍后 ✕</button>
+    </header>
+    <div class="conflict-dialog-body">
+      <p id="conflict-lead" class="conflict-dialog-lead"></p>
+      <div class="conflict-compare-grid" aria-label="版本对比">
+        <div class="conflict-ver-card conflict-ver-local">
+          <span class="conflict-ver-label">当前网页草稿</span>
+          <strong id="conflict-local-rev" class="conflict-ver-num">v1 · 未保存</strong>
+          <span class="conflict-ver-sub">包含你尚未保存的修改</span>
+        </div>
+        <div class="conflict-ver-arrow" aria-hidden="true">⇄</div>
+        <div class="conflict-ver-card conflict-ver-remote">
+          <span class="conflict-ver-label">磁盘最新版本</span>
+          <strong id="conflict-remote-rev" class="conflict-ver-num">v2</strong>
+          <span id="conflict-remote-source" class="conflict-ver-sub">来自协作工具</span>
+        </div>
+      </div>
+      <p id="conflict-reason" class="conflict-reason-pill" hidden></p>
+      <p class="conflict-dialog-hint">
+        选择<strong>「载入最新版本」</strong>将同步外部改动（丢弃未保存草稿）；选择<strong>「以本地草稿覆盖保存」</strong>前会自动为磁盘版本保留历史快照，随时可在顶栏「快照」中找回。
+      </p>
+      <div class="conflict-dialog-actions">
+        <button id="btn-conflict-keep" class="enza-btn" type="button">暂不处理</button>
+        <button id="btn-conflict-overwrite" class="enza-btn danger-ink" type="button">以本地草稿覆盖保存</button>
+        <button id="btn-conflict-reload" class="enza-btn-pink" type="button">载入最新版本</button>
       </div>
     </div>
   </dialog>

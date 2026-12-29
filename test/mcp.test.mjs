@@ -27,8 +27,10 @@ async function resolveTestViewerDir(tmpDir) {
   }
   const mockAssets = path.join(tmpDir, 'mock-assets');
   await mkdir(path.join(mockAssets, 'images', 'event', 'bg'), { recursive: true });
+  await mkdir(path.join(mockAssets, 'sounds', 'bgm'), { recursive: true });
   await mkdir(path.join(mockAssets, 'sounds', 'se', 'event'), { recursive: true });
   await writeFile(path.join(mockAssets, 'images', 'event', 'bg', '00001.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  await writeFile(path.join(mockAssets, 'sounds', 'bgm', '001.m4a'), Buffer.from('00000018667479704d344120', 'hex'));
   await writeFile(path.join(mockAssets, 'sounds', 'se', 'event', '0182.m4a'), Buffer.from('00000018667479704d344120', 'hex'));
   return { viewerDir: DEFAULT_VIEWER_DIR, extraAssets: [mockAssets], hasRealAssets: false };
 }
@@ -109,6 +111,9 @@ test('MCP stdio server: full lifecycle, conflict guard, snapshot restore, export
 
     const listed = await client.request('tools/list');
     assert.equal(listed.result.tools.length, 9);
+    const searchTool = listed.result.tools.find(t => t.name === 'studio_search_assets');
+    assert.ok(searchTool.inputSchema.properties.kind.enum.includes('unclassified'));
+    assert.ok(searchTool.inputSchema.properties.unit);
 
     // 2. Search assets semantically via MCP
     const bgRes = await client.callTool('studio_search_assets', { type: 'bg', query: hasRealAssets ? '站前' : '00001', limit: 5 });
@@ -118,6 +123,10 @@ test('MCP stdio server: full lifecycle, conflict guard, snapshot restore, export
     const seRes = await client.callTool('studio_search_assets', { type: 'se', query: '震动', limit: 5 });
     assert.equal(seRes.isError, false);
     assert.ok(seRes.data.total > 0);
+
+    const bgmRes = await client.callTool('studio_search_assets', { type: 'bgm', kind: 'music', query: '輝きはじめる', limit: 5 });
+    assert.equal(bgmRes.isError, false);
+    assert.ok(bgmRes.data.total > 0 && bgmRes.data.items[0].id === '001');
 
     // 3. Connect SSE on HTTP server to verify MCP -> HTTP live push
     const sseRes = await fetch(`${baseUrl}/api/events`, { signal: sseAbort.signal });

@@ -113,63 +113,33 @@
     });
   }
 
-  function ensureScrubCoverEl() {
-    let boxEl = document.getElementById('sczh-trans-cover');
-    if (boxEl) return boxEl;
-    if (!document.getElementById('sczh-trans-cover-style')) {
-      const style = document.createElement('style');
-      style.id = 'sczh-trans-cover-style';
-      style.textContent = [
-        '#sczh-trans-cover {',
-        '  color: #575453;',
-        '  font-family: "Yuanti", "HummingStd-E-1", "HummingStd-E-2", sans-serif;',
-        '  position: fixed;',
-        '  transform-origin: left center;',
-        '  text-align: left;',
-        '  font-size: 18px;',
-        '  line-height: 1.35;',
-        '  mix-blend-mode: multiply;',
-        '  pointer-events: none;',
-        '  user-select: none;',
-        '  white-space: pre-wrap;',
-        '  z-index: 20;',
-        '}',
-        '#sczh-trans-cover.hide { display: none; }',
-      ].join('\n');
-      document.head.appendChild(style);
+  function syncCoverOptions() {
+    if (window.__sczhTransCover) {
+      window.__sczhTransCover.setOptions({ enabled: activeTransCover, uiHidden: activeUiHidden });
+      return true;
     }
-    boxEl = document.createElement('div');
-    boxEl.id = 'sczh-trans-cover';
-    boxEl.className = 'hide';
-    document.body.appendChild(boxEl);
-    return boxEl;
+    return false;
   }
 
   function updateScrubCover(text) {
     lastCoverText = String(text || '').trim();
-    const boxEl = ensureScrubCoverEl();
+    if (window.__sczhTransCover) {
+      window.__sczhTransCover.setOptions({ enabled: activeTransCover, uiHidden: activeUiHidden });
+      window.__sczhTransCover.setImmediate(lastCoverText);
+      return;
+    }
+    const existing = document.querySelectorAll('#sczh-trans-cover');
+    for (let i = 1; i < existing.length; i += 1) existing[i].remove();
+    const boxEl = existing[0];
+    if (!boxEl) return;
     if (!lastCoverText || !activeTransCover || activeUiHidden) {
       boxEl.textContent = '';
       boxEl.classList.add('hide');
-      return;
+    } else {
+      boxEl.textContent = lastCoverText;
+      boxEl.style.visibility = 'visible';
+      boxEl.classList.remove('hide');
     }
-    const canvas = document.getElementById('ShinyColors');
-    const rect = canvas ? canvas.getBoundingClientRect() : { width: window.innerWidth, height: window.innerHeight, left: 0, top: 0 };
-    const cw = rect.width || window.innerWidth;
-    const ch = rect.height || window.innerHeight;
-    const scale = (cw / 1600) * 1.52;
-    boxEl.style.maxWidth = '540px';
-    boxEl.style.fontSize = '17px';
-    boxEl.style.transform = `scale(${scale.toFixed(3)}) translateY(-50%)`;
-    boxEl.style.top = `${Math.floor(rect.top + 0.922 * ch)}px`;
-    boxEl.style.visibility = 'visible';
-    boxEl.textContent = lastCoverText;
-    boxEl.classList.remove('hide');
-    const finalW = boxEl.getBoundingClientRect().width;
-    const minLeft = rect.left + 0.22 * cw;
-    const maxRight = rect.left + 0.80 * cw;
-    const idealLeft = rect.left + 0.58 * cw - finalW / 2;
-    boxEl.style.left = `${Math.floor(Math.max(minLeft, Math.min(maxRight - finalW, idealLeft)))}px`;
   }
 
   function resetAdvPlayer() {
@@ -220,7 +190,7 @@
     advPlayer._scenarioPlayer.stageObj.visible = !activeUiHidden;
     if (mode === 'scrub') {
       updateScrubCover(lastCoverText);
-    } else {
+    } else if (!syncCoverOptions()) {
       const coverEl = document.getElementById('sczh-trans-cover');
       if (coverEl) {
         coverEl.style.visibility = activeTransCover && !activeUiHidden ? 'visible' : 'hidden';
@@ -390,8 +360,9 @@
       player._scenarioPlayer.controlFrame('off');
     }
 
-    const showCover = Boolean(cur.text && cur.text_cn && cur.textFrame !== 'off' && snapshot.textFrame !== 'off');
-    updateScrubCover(showCover ? cur.text_cn : '');
+    const cn = typeof cur.text_cn === 'string' ? cur.text_cn.trim() : '';
+    const showCover = Boolean(cur.text && cn && cn !== cur.text.trim() && cur.textFrame !== 'off' && snapshot.textFrame !== 'off');
+    updateScrubCover(showCover ? cn : '');
     applyVisualFlags();
 
     requestAnimationFrame(() => {
@@ -468,6 +439,7 @@
     snapshotSeq += 1;
     mode = 'play';
     lastCoverText = '';
+    window.__sczhTransCover?.clear();
     playPrefixCount = prefixCount;
     playStartFlatIndex = startFlatIndex;
 
@@ -478,7 +450,9 @@
       }
     }
     const movieUrls = new Set(converted.flatMap(t => [t.movie, t.gameEventCommunicationMovie]).filter(Boolean));
-    const urls = converter.extractResourceList(converted).filter(u => !movieUrls.has(u) && hasAvailableIconUrl(u));
+    const urls = converter.extractResourceList(converted).filter(
+      u => !movieUrls.has(u) && !/\/log_text_frame\//i.test(u) && hasAvailableIconUrl(u),
+    );
     await ensureLoaded(urls);
     if (myPlaySeq !== playSeq || mode !== 'play') return;
 
@@ -515,6 +489,7 @@
     popupSeq += 1;
     mode = 'idle';
     clearActivePopup();
+    window.__sczhTransCover?.finish();
     if (advPlayer) {
       try { advPlayer.soundController?.removeAll(); } catch (_) {}
       advPlayer.pause();
@@ -555,7 +530,11 @@
     resizeCanvas(app);
     window.addEventListener('resize', () => {
       resizeCanvas(app);
-      if (mode === 'scrub' && lastCoverText) updateScrubCover(lastCoverText);
+      if (window.__sczhTransCover) {
+        window.__sczhTransCover.reposition();
+      } else if (mode === 'scrub' && lastCoverText) {
+        updateScrubCover(lastCoverText);
+      }
     });
 
     try {

@@ -133,6 +133,32 @@ test('AssetCatalog indexes semantic BG/BGM/SE and reads real Spine animations', 
     const seRes = await rt.catalog.search({ type: 'se', query: '掌声', limit: 10 });
     assert.ok(seRes.total >= 0);
 
+    const bgmRes = await rt.catalog.search({ type: 'bgm', kind: 'music', query: '輝きはじめる', limit: 10 });
+    assert.ok(bgmRes.total >= 1, 'BGM search must match verified OST title 輝きはじめる私達の日常');
+    assert.equal(bgmRes.items[0].id, '001');
+    assert.equal(bgmRes.items[0].officialTitle, '輝きはじめる私達の日常');
+    assert.ok(bgmRes.items[0].desc && bgmRes.items[0].desc.length >= 3, 'OST-titled BGM must carry Chinese acoustic desc');
+    assert.ok(Array.isArray(bgmRes.kindMeta) && bgmRes.kindMeta.length > 0);
+    assert.ok(bgmRes.categoryMetaByKind && typeof bgmRes.categoryMetaByKind === 'object');
+
+    await rt.catalog.saveCustomBgmLabel('001', { label: '自定义测试曲名', kind: 'custom', category: '日常 / 轻松' });
+    const projWithCustomBgm = createProject({
+      id: 'bgm_custom_demo',
+      title: 'BGM 自制测试',
+      media: { voice: {}, bgm: { 'studio/bgm_custom_demo/demo_bgm': { title: '自制测试曲', durationMs: 12000 } }, se: {}, bg: {} },
+    });
+    const bgmCustom = await rt.catalog.search({ type: 'bgm', query: '自定义测试曲名', project: projWithCustomBgm, limit: 5 });
+    assert.equal(bgmCustom.items[0]?.id, '001');
+    assert.equal(bgmCustom.items[0]?.status, 'user_verified');
+    assert.equal(bgmCustom.items[0]?.kind, 'music', 'vanilla BGM must ignore kind="custom" override');
+    assert.equal(bgmCustom.kindMeta.filter(k => k.id === 'custom').length, 1, 'kindMeta must never contain duplicate custom entries');
+    assert.ok(bgmCustom.categoryMeta.some(c => c.id === '工程自制'), 'kind=all categoryMeta must include custom category when project has custom BGMs');
+    assert.ok(Array.isArray(bgmCustom.categoryMetaByKind.custom) && bgmCustom.categoryMetaByKind.custom.length === 1);
+    await assert.rejects(() => rt.catalog.saveCustomBgmLabel('__proto__', { label: 'bad' }), /无效/);
+    await rt.catalog.saveCustomBgmLabel('001', { label: '' });
+    const bgmRestored = await rt.catalog.search({ type: 'bgm', query: '001', limit: 5 });
+    assert.equal(bgmRestored.items.find(x => x.id === '001')?.zhLabel, '輝きはじめる私達の日常');
+
     const basic = await rt.catalog.getBasicAssets();
     assert.ok(basic.bg.length > 500, `expected >500 BGs, got ${basic.bg.length}`);
     assert.ok(basic.characters.length > 0);
@@ -412,4 +438,33 @@ test('computeStageStateAt tracks black/white curtains and clears curtain on alph
 
   const s2 = computeStageStateAt(proj, 2);
   assert.equal(s2.curtains.length, 0);
+});
+
+test('reorder_act moves acts forward and backward accurately with bounds clamping', () => {
+  const proj = createProject({
+    id: 'act_reorder_demo',
+    title: '分幕排序测试',
+    acts: [
+      { id: 'act_a', name: '第 1 幕', rows: [{ text: 'A' }] },
+      { id: 'act_b', name: '第 2 幕', rows: [{ text: 'B' }] },
+      { id: 'act_c', name: '第 3 幕', rows: [{ text: 'C' }] },
+      { id: 'act_d', name: '第 4 幕', rows: [{ text: 'D' }] },
+    ],
+  });
+  const r1 = applyMutations(proj, [{ op: 'reorder_act', actId: 'act_b', toIndex: 3 }]);
+  assert.deepEqual(r1.project.acts.map(a => a.id), ['act_a', 'act_c', 'act_d', 'act_b']);
+
+  const r2 = applyMutations(r1.project, [{ op: 'reorder_act', actId: 'act_b', toIndex: 0 }]);
+  assert.deepEqual(r2.project.acts.map(a => a.id), ['act_b', 'act_a', 'act_c', 'act_d']);
+
+  const r3 = applyMutations(r2.project, [{ op: 'reorder_act', actId: 'act_a', toIndex: 99 }]);
+  assert.deepEqual(r3.project.acts.map(a => a.id), ['act_b', 'act_c', 'act_d', 'act_a']);
+
+  assert.throws(() => applyMutations(proj, [{ op: 'reorder_act', actId: 'act_a' }]), /toIndex/);
+  assert.throws(() => applyMutations(proj, [{ op: 'reorder_act', actId: 'act_a', toIndex: 'abc' }]), /toIndex/);
+
+  const emptyProj = createProject({ id: 'empty_stage_demo', title: '空工程', acts: [{ id: 'act_1', name: '第 1 幕', rows: [] }] });
+  const emptySnap = computeStageStateAt(emptyProj, 0);
+  assert.deepEqual(emptySnap.activeCharacters, []);
+  assert.deepEqual(emptySnap.curtains, []);
 });

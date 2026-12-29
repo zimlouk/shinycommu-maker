@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { fileURLToPath } from 'node:url';
 import { createStudioServer } from '../server.mjs';
 
@@ -17,8 +18,10 @@ async function resolveTestViewerDir(tmpDir) {
   }
   const mockAssets = path.join(tmpDir, 'mock-assets');
   await mkdir(path.join(mockAssets, 'images', 'event', 'bg'), { recursive: true });
+  await mkdir(path.join(mockAssets, 'sounds', 'bgm'), { recursive: true });
   await mkdir(path.join(mockAssets, 'sounds', 'se', 'event'), { recursive: true });
   await writeFile(path.join(mockAssets, 'images', 'event', 'bg', '00001.jpg'), Buffer.from([0xff, 0xd8, 0xff, 0xd9]));
+  await writeFile(path.join(mockAssets, 'sounds', 'bgm', '001.m4a'), Buffer.from('00000018667479704d344120', 'hex'));
   await writeFile(path.join(mockAssets, 'sounds', 'se', 'event', '0182.m4a'), Buffer.from('00000018667479704d344120', 'hex'));
   return { viewerDir: DEFAULT_VIEWER_DIR, extraAssets: [mockAssets], hasRealAssets: false };
 }
@@ -102,6 +105,32 @@ test('HTTP API: CRUD, revision conflict, SSE notifications, search, and studioPr
     assert.ok(bgSearch.total > 0);
     const seSearch = await (await fetch(`${baseUrl}/api/assets/search?type=se&query=${encodeURIComponent('震动')}&limit=5`)).json();
     assert.ok(seSearch.total > 0);
+    const bgmSearch = await (await fetch(`${baseUrl}/api/assets/search?type=bgm&kind=music&query=${encodeURIComponent('輝きはじめる')}&limit=5`)).json();
+    assert.ok(bgmSearch.total > 0 && bgmSearch.items[0].id === '001');
+    const bgmRename = await (await fetch(`${baseUrl}/api/assets/bgm-label`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: '001', label: '测试覆盖曲名', kind: 'music', category: '欢快 / 活力' }),
+    })).json();
+    assert.equal(bgmRename.ok, true);
+    assert.equal(bgmRename.resolvedLabel, '测试覆盖曲名');
+    const bgmAfterRename = await (await fetch(`${baseUrl}/api/assets/search?type=bgm&query=${encodeURIComponent('测试覆盖曲名')}&limit=5`)).json();
+    assert.equal(bgmAfterRename.items[0]?.id, '001');
+    const bgmReset = await (await fetch(`${baseUrl}/api/assets/bgm-label`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: '001', label: '' }),
+    })).json();
+    assert.equal(bgmReset.ok, true);
+    assert.equal(bgmReset.resolvedLabel, '輝きはじめる私達の日常');
+    const badProtoRes = await fetch(`${baseUrl}/api/assets/bgm-label`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: '__proto__', label: 'bad' }),
+    });
+    assert.equal(badProtoRes.status, 400);
+    const appJsRes = await fetch(`${baseUrl}/web/app.mjs`);
+    assert.equal(appJsRes.headers.get('cache-control'), 'no-store');
 
     // 6. Lint + normalize (strip trailing 。)
     const lintBefore = await (await fetch(`${baseUrl}/api/studio/projects/api_demo/lint`, {
@@ -221,4 +250,105 @@ test('HTTP API: CRUD, revision conflict, SSE notifications, search, and studioPr
     server.close();
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+test('TransCoverOverlay deduplicates #sczh-trans-cover DOM nodes and cancels typewriter on immediate scrub updates', async () => {
+  const overlaySrc = await readFile(path.join(DEFAULT_VIEWER_DIR, 'scripts', 'TransCoverOverlay.js'), 'utf8');
+  const headChildren = [];
+  const bodyChildren = [];
+  const makeEl = tag => {
+    const classes = new Set();
+    const el = {
+      tagName: tag.toUpperCase(),
+      id: '',
+      textContent: '',
+      style: {},
+      classList: {
+        add: c => classes.add(c),
+        remove: c => classes.delete(c),
+        contains: c => classes.has(c),
+      },
+      get className() { return [...classes].join(' '); },
+      set className(v) { classes.clear(); for (const c of String(v).split(/\s+/).filter(Boolean)) classes.add(c); },
+      getBoundingClientRect: () => ({ width: el.textContent.length * 16, height: 24, left: 0, top: 0 }),
+      remove: () => {
+        const idx = bodyChildren.indexOf(el);
+        if (idx >= 0) bodyChildren.splice(idx, 1);
+      },
+    };
+    return el;
+  };
+
+  // Pre-seed a stale duplicate #sczh-trans-cover node to verify deduplication
+  const preExisting = makeEl('div');
+  preExisting.id = 'sczh-trans-cover';
+  preExisting.textContent = '残留旧文本';
+  bodyChildren.push(preExisting);
+
+  const timers = new Map();
+  let nextTimerId = 1;
+  class MockTrackManager {
+    constructor(tracks) { this._tracks = tracks; this._current = 0; }
+    get currentTrack() { return this._tracks[this._current]; }
+  }
+
+  const sandbox = {
+    window: {
+      location: { search: '?studioPreview=1&transCover=on' },
+      innerWidth: 1136,
+      innerHeight: 640,
+      addEventListener: () => {},
+    },
+    document: {
+      head: { appendChild: el => headChildren.push(el) },
+      body: {
+        appendChild: el => bodyChildren.push(el),
+        contains: el => bodyChildren.includes(el),
+      },
+      createElement: tag => makeEl(tag),
+      getElementById: id => headChildren.find(e => e.id === id) || bodyChildren.find(e => e.id === id) || null,
+      querySelectorAll: sel => (sel === '#sczh-trans-cover' ? bodyChildren.filter(e => e.id === 'sczh-trans-cover') : []),
+      addEventListener: () => {},
+    },
+    URLSearchParams,
+    TrackManager: MockTrackManager,
+    setTimeout: fn => { const id = nextTimerId++; timers.set(id, fn); return id; },
+    clearTimeout: id => timers.delete(id),
+    setInterval: fn => { const id = nextTimerId++; timers.set(id, fn); return id; },
+    clearInterval: id => timers.delete(id),
+  };
+  vm.runInNewContext(overlaySrc, sandbox);
+
+  const ctrl = sandbox.window.__sczhTransCover;
+  assert.ok(ctrl, 'TransCoverOverlay must expose window.__sczhTransCover');
+
+  // 1. Scrub immediate update reuses existing node instead of creating a second one
+  ctrl.setImmediate('吵醒你了吗?');
+  assert.equal(bodyChildren.filter(e => e.id === 'sczh-trans-cover').length, 1);
+  assert.equal(bodyChildren[0].textContent, '吵醒你了吗?');
+  assert.equal(bodyChildren[0].classList.contains('hide'), false);
+
+  // 2. Playback triggers TrackManager.currentTrack typewriter on the same single node
+  const tm = new MockTrackManager([
+    { text: '飽きねェのか', text_cn: '看不腻吗' },
+    { text: '起こしちゃった？', text_cn: '吵醒你了吗?' },
+  ]);
+  void tm.currentTrack;
+  assert.equal(bodyChildren.filter(e => e.id === 'sczh-trans-cover').length, 1);
+  assert.equal(timers.size, 1, 'Playback typewriter interval should be active');
+
+  // 3. Scrubbing mid-typewriter cancels the playback interval and renders cleanly without overlap
+  ctrl.setImmediate('吵醒你了吗?');
+  assert.equal(timers.size, 0, 'Immediate scrub update must cancel pending typewriter timer');
+  assert.equal(bodyChildren.filter(e => e.id === 'sczh-trans-cover').length, 1);
+  assert.equal(bodyChildren[0].textContent, '吵醒你了吗?');
+
+  // 4. Toggling transCover off hides the single overlay cleanly and skips typewriter timers while disabled
+  ctrl.setOptions({ enabled: false });
+  assert.equal(bodyChildren[0].classList.contains('hide'), true);
+  ctrl.setText('禁用时写入的字幕', 50);
+  assert.equal(timers.size, 0, 'Disabled overlay should not spin typewriter intervals');
+  ctrl.setOptions({ enabled: true });
+  assert.equal(bodyChildren[0].classList.contains('hide'), false);
+  assert.equal(bodyChildren[0].textContent, '禁用时写入的字幕');
 });

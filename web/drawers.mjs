@@ -464,15 +464,36 @@ export function createDrawers(ctx) {
   // ── 2. Semantic BGM / SE Picker + Upload (Inline SE Rename + Clean Subtitles) ──
   async function openAudioPicker(kind) {
     const isBgm = kind === 'bgm';
-    openDrawer(isBgm ? '配乐 BGM' : '音效 SE', isBgm ? '配乐 BGM 库与上传' : '音效 SE 库与上传', '工程自制音频置顶，支持中文分类试听与下拉加载全部');
+    openDrawer(
+      isBgm ? '配乐 / 环境循环 BGM' : '音效 SE',
+      isBgm ? '配乐 BGM 与环境循环库' : '音效 SE 库与上传',
+      isBgm
+        ? '工程自制置顶；已对齐曲目主标题显示官方日文名，副行展示中文听感、乐器与起手方式'
+        : '工程自制音频置顶，支持中文分类试听与下拉加载全部',
+    );
     const project = ctx.getProject();
     const PAGE_SIZE = 50;
     let query = '';
+    let kindVal = 'all';
     let filterVal = 'all';
+    let introVal = 'all';
     let offset = 0;
     let total = 0;
     let loading = false;
     let reqSeq = 0;
+    let bgmCatByKind = {};
+    let bgmAllCats = [];
+
+    const formatSecShort = sec => {
+      if (sec === undefined || sec === null || Number.isNaN(Number(sec))) return '';
+      const n = Number(sec);
+      if (n >= 60) {
+        const m = Math.floor(n / 60);
+        const s = Math.round(n % 60);
+        return s === 60 ? `${m + 1}:00` : `${m}:${String(s).padStart(2, '0')}`;
+      }
+      return `${n.toFixed(1)}s`;
+    };
 
     const uploadStrip = document.createElement('div');
     uploadStrip.className = 'voice-dropzone audio-upload-strip';
@@ -503,11 +524,15 @@ export function createDrawers(ctx) {
       }
     });
 
+    const kindChips = isBgm ? document.createElement('div') : null;
+    if (kindChips) kindChips.className = 'picker-chips';
+
     const controls = document.createElement('div');
     controls.className = 'picker-controls';
     controls.innerHTML = `
-      <input type="search" placeholder="${isBgm ? '搜索情绪或曲目，例如：日常、温馨、紧张、广播…' : '搜索音效，例如：开门、脚步、钟声、掌声、电话…'}">
-      <select aria-label="筛选分类"><option value="all">${isBgm ? '全部情绪' : '全部分类'}</option></select>
+      <input type="search" placeholder="${isBgm ? '搜日文曲名、听感、乐器或场景（如：柔入、钢琴、海浪、车厢）…' : '搜索音效，例如：开门、脚步、钟声、掌声、电话…'}">
+      <select aria-label="筛选分类" data-cat-sel><option value="all">${isBgm ? '全部分类' : '全部分类'}</option></select>
+      ${isBgm ? `<select aria-label="起手方式" data-intro-sel title="配乐起手方式（柔入适合 L-Cut 渗入）"><option value="all">全部起手</option><option value="soft_fade">柔入 (L-Cut)</option><option value="direct">平稳直入</option><option value="strong">强起切入</option></select>` : ''}
     `;
     const list = document.createElement('div');
     list.className = 'asset-list';
@@ -516,11 +541,64 @@ export function createDrawers(ctx) {
     info.textContent = '正在加载音频素材库…';
     const sentinel = document.createElement('div');
     sentinel.className = 'load-more-sentinel';
-    drawerBody.append(uploadStrip, controls, info, list, sentinel);
+    if (kindChips) drawerBody.append(uploadStrip, kindChips, controls, info, list, sentinel);
+    else drawerBody.append(uploadStrip, controls, info, list, sentinel);
 
     const searchInput = controls.querySelector('input');
-    const filterSel = controls.querySelector('select');
+    const filterSel = controls.querySelector('[data-cat-sel]');
+    const introSel = isBgm ? controls.querySelector('[data-intro-sel]') : null;
     searchInput.focus();
+
+    const rebuildCategoryOptions = metas => {
+      const prev = filterVal;
+      const defaultLabel = isBgm
+        ? (kindVal === 'music' ? '全部情绪' : (kindVal === 'ambient' ? '全部环境场景' : '全部分类'))
+        : '全部分类';
+      filterSel.innerHTML = `<option value="all">${defaultLabel}</option>`;
+      let hasPrev = false;
+      for (const m of (metas || [])) {
+        const opt = document.createElement('option');
+        opt.value = m.id;
+        opt.textContent = `${m.label} (${m.count})`;
+        if (m.id === prev) hasPrev = true;
+        filterSel.appendChild(opt);
+      }
+      filterVal = hasPrev ? prev : 'all';
+      filterSel.value = filterVal;
+    };
+
+    const syncBgmControlsForKind = () => {
+      if (!isBgm) return;
+      const showIntro = kindVal === 'all' || kindVal === 'music';
+      if (introSel) {
+        introSel.style.display = showIntro ? '' : 'none';
+        if (!showIntro && introVal !== 'all') {
+          introVal = 'all';
+          introSel.value = 'all';
+        }
+      }
+      const metas = kindVal === 'all' ? bgmAllCats : (bgmCatByKind[kindVal] || []);
+      rebuildCategoryOptions(metas);
+    };
+
+    const renderBgmKindChips = (kindMeta, totalAll) => {
+      if (!kindChips || !Array.isArray(kindMeta)) return;
+      const allChips = [{ id: 'all', label: '全部', count: totalAll }, ...kindMeta];
+      kindChips.innerHTML = allChips.map(c =>
+        `<button type="button" class="picker-chip" data-kind="${escapeHtml(c.id)}" aria-pressed="${String(c.id === kindVal)}">${escapeHtml(c.label)} <span class="chip-cnt">${c.count}</span></button>`,
+      ).join('');
+    };
+
+    if (kindChips) {
+      kindChips.addEventListener('click', ev => {
+        const btn = ev.target.closest('button[data-kind]');
+        if (!btn) return;
+        kindVal = btn.dataset.kind;
+        kindChips.querySelectorAll('button[data-kind]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.kind === kindVal)));
+        syncBgmControlsForKind();
+        loadPage(true);
+      });
+    }
 
     let populated = false;
     const appendAudioRows = items => {
@@ -541,21 +619,37 @@ export function createDrawers(ctx) {
         } else {
           subParts.push(item.id);
         }
-        if (item.emotionLabel && item.emotion !== 'custom') subParts.push(item.emotionLabel);
-        else if (item.emotion && item.emotion !== 'unknown' && item.emotion !== 'custom') subParts.push(item.emotion);
-        if (item.category && item.category !== 'custom') subParts.push(item.category);
-        if (item.seconds != null) subParts.push(`${item.seconds}s`);
-        if (item.durationMs != null) subParts.push(formatMs(item.durationMs));
-        const srcBadge = !isBgm && !item.custom && item.sourceLabel
+        if (item.category && item.category !== 'custom' && item.category !== '未分类' && item.category !== '工程自制') {
+          subParts.push(item.category);
+        }
+        if (item.seconds != null) subParts.push(formatSecShort(item.seconds));
+        else if (item.durationMs != null) subParts.push(formatMs(item.durationMs));
+        if (isBgm) {
+          if (item.tempoLabel) subParts.push(item.tempoLabel);
+          if (item.introLabel) subParts.push(item.introLabel);
+          if (Array.isArray(item.instruments) && item.instruments.length) {
+            subParts.push(item.instruments.slice(0, 3).join('/'));
+          } else if (Array.isArray(item.tags) && item.tags.length && !item.custom) {
+            subParts.push(item.tags.slice(0, 4).join('/'));
+          }
+        }
+        const kindBadge = isBgm && !item.custom && (item.kind === 'ambient' || item.kind === 'special')
+          ? `<span class="bgm-kind-badge" data-kind="${escapeHtml(item.kind)}">${escapeHtml(item.kindLabel)}</span>`
+          : '';
+        const srcBadge = !item.custom && item.sourceLabel
           ? `<span class="se-source-tag" data-src="${escapeHtml(item.status || 'unclassified')}">${escapeHtml(item.sourceLabel)}</span>`
+          : '';
+        const descHtml = isBgm && item.desc
+          ? `<div class="asset-item-desc">${escapeHtml(item.desc)}</div>`
           : '';
         el.innerHTML = `
           <div class="asset-item-main">
-            <div class="asset-item-title">${escapeHtml(item.zhLabel)}${srcBadge}</div>
+            <div class="asset-item-title">${escapeHtml(item.zhLabel)}${kindBadge}${srcBadge}</div>
+            ${descHtml}
             <div class="asset-item-sub">${escapeHtml(subParts.join(' · '))}</div>
           </div>
           <div class="asset-item-actions">
-            ${!isBgm && !item.custom ? `<button type="button" class="enza-btn compact" data-a="rename" title="试听后修正中文标注并持久保存">改名</button>` : ''}
+            ${!item.custom ? `<button type="button" class="enza-btn compact" data-a="rename" title="试听后修正名称或补录官方曲名并持久保存">改名</button>` : ''}
             <button type="button" class="enza-btn compact ${playing ? 'active' : ''}" data-a="play" data-aud-key="${escapeHtml(audKey)}">${playing ? '停止' : '试听'}</button>
             <button type="button" class="enza-btn-pink compact" data-a="apply">应用</button>
           </div>
@@ -567,7 +661,7 @@ export function createDrawers(ctx) {
           const form = document.createElement('div');
           form.className = 'se-rename-inline';
           form.innerHTML = `
-            <input type="text" value="${escapeHtml(item.zhLabel)}" placeholder="输入中文音效描述（留空恢复默认）" aria-label="修改音效中文标注">
+            <input type="text" value="${escapeHtml(item.zhLabel)}" placeholder="${isBgm ? '输入官方日文曲名或中文名称（留空恢复默认）' : '输入中文音效描述（留空恢复默认）'}" aria-label="修改音频标注">
             <button type="button" class="enza-btn-pink compact" data-rn="save">保存</button>
             <button type="button" class="enza-btn compact" data-rn="cancel">取消</button>
           `;
@@ -575,13 +669,25 @@ export function createDrawers(ctx) {
           const saveRename = async () => {
             const val = inp.value.trim();
             try {
-              await api.saveCustomSeLabel(item.id, {
-                label: val,
-                category: item.category && item.category !== '未分类' ? item.category : '人工校对',
-              });
-              if (val) ctx.cacheAssetLabels({ se: [{ id: item.id, zhLabel: val }] });
-              ctx.toast(val ? `已保存 SE ${item.id} 标注：${val}` : `已恢复 SE ${item.id} 默认标注`, 'ok');
-              loadPage(true);
+              if (isBgm) {
+                const saved = await api.saveCustomBgmLabel(item.id, {
+                  label: val,
+                  kind: item.kind && item.kind !== 'unclassified' ? item.kind : undefined,
+                  category: item.category && item.category !== '未分类' ? item.category : undefined,
+                });
+                const resolved = saved?.resolvedLabel || val || item.officialTitle || `BGM ${item.id}`;
+                ctx.cacheAssetLabels({ bgm: [{ id: item.id, zhLabel: resolved }] });
+                ctx.toast(val ? `已保存 BGM ${item.id} 标注：${val}` : `已恢复 BGM ${item.id} 默认标注`, 'ok');
+              } else {
+                const saved = await api.saveCustomSeLabel(item.id, {
+                  label: val,
+                  category: item.category && item.category !== '未分类' ? item.category : '人工校对',
+                });
+                const resolved = saved?.resolvedLabel || val || `SE ${item.id}`;
+                ctx.cacheAssetLabels({ se: [{ id: item.id, zhLabel: resolved }] });
+                ctx.toast(val ? `已保存 SE ${item.id} 标注：${val}` : `已恢复 SE ${item.id} 默认标注`, 'ok');
+              }
+              loadPage(true, { refreshMeta: true });
             } catch (err) {
               ctx.toast(`保存失败：${err.message}`, 'error');
             }
@@ -606,6 +712,7 @@ export function createDrawers(ctx) {
         });
         el.querySelector('[data-a="apply"]').addEventListener('click', () => {
           if (isBgm) {
+            ctx.cacheAssetLabels({ bgm: [item] });
             const patch = { bgm: item.id };
             if (item.once) patch.bgmLoop = false;
             ctx.patchSelectedRow(patch, `切换配乐 ${item.zhLabel}`);
@@ -639,7 +746,7 @@ export function createDrawers(ctx) {
       }
     };
 
-    const loadPage = async (reset = false) => {
+    const loadPage = async (reset = false, { refreshMeta = false } = {}) => {
       if (loading && !reset) return;
       const mySeq = reset ? ++reqSeq : reqSeq;
       if (reset) {
@@ -651,27 +758,35 @@ export function createDrawers(ctx) {
       updateSentinel();
       try {
         const params = { type: kind, query, projectId: project?.id || '', limit: PAGE_SIZE, offset };
-        if (isBgm) params.emotion = filterVal;
-        else params.category = filterVal;
+        if (isBgm) {
+          if (kindVal !== 'all') params.kind = kindVal;
+          if (filterVal !== 'all') params.category = filterVal;
+          if (introVal !== 'all') params.intro = introVal;
+        } else {
+          params.category = filterVal;
+        }
         const res = await api.searchAssets(params);
         if (mySeq !== reqSeq) return;
         if (isBgm) ctx.cacheAssetLabels({ bgm: res.items });
         else ctx.cacheAssetLabels({ se: res.items });
 
-        if (!populated) {
+        if (!populated || refreshMeta) {
           populated = true;
-          const metas = isBgm ? (res.emotionMeta || []) : (res.categoryMeta || []);
-          for (const m of metas) {
-            const el = document.createElement('option');
-            el.value = m.id;
-            el.textContent = `${m.label} (${m.count})`;
-            filterSel.appendChild(el);
+          if (isBgm) {
+            bgmCatByKind = res.categoryMetaByKind || {};
+            if (kindVal === 'all' || !bgmAllCats.length) {
+              bgmAllCats = res.categoryMeta || [];
+            }
+            renderBgmKindChips(res.kindMeta, res.totalAll);
+            syncBgmControlsForKind();
+          } else {
+            rebuildCategoryOptions(res.categoryMeta || []);
           }
         }
         total = res.total;
         offset += res.items.length;
         if (reset && !res.items.length) {
-          list.innerHTML = `<div class="empty-hint">没有匹配的${isBgm ? '配乐' : '音效'}，试试其他关键词。</div>`;
+          list.innerHTML = `<div class="empty-hint">没有匹配的${isBgm ? '配乐或环境音' : '音效'}，试试其他关键词或切换分类。</div>`;
         } else {
           appendAudioRows(res.items);
         }
@@ -691,6 +806,7 @@ export function createDrawers(ctx) {
     let t = null;
     searchInput.addEventListener('input', () => { query = searchInput.value; clearTimeout(t); t = setTimeout(() => loadPage(true), 150); });
     filterSel.addEventListener('change', () => { filterVal = filterSel.value; loadPage(true); });
+    introSel?.addEventListener('change', () => { introVal = introSel.value; loadPage(true); });
     await loadPage(true);
   }
 
@@ -2016,8 +2132,12 @@ export function createDrawers(ctx) {
     openImportDialog,
     openBatchVoiceDialog,
     openConfirmDialog,
-    closeAll: () => { settleConfirm(false); closeDrawer(); closeDialog(); },
-    isAnyOpen: () => !drawer.hidden || dialog.open || Boolean(confirmDialogEl?.open),
+    closeAll: () => {
+      settleConfirm(false);
+      closeDrawer();
+      closeDialog();
+    },
+    isAnyOpen: () => !drawer.hidden || dialog.open || Boolean(confirmDialogEl?.open) || Boolean(document.getElementById('conflict-dialog')?.open),
   };
 }
 

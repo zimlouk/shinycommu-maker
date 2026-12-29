@@ -55,6 +55,18 @@ const filmstripViewEl = document.getElementById('filmstrip-view');
 const rhythmPaneEl = document.getElementById('rhythm-pane');
 const sseBanner = document.getElementById('sse-banner');
 const sseBannerText = document.getElementById('sse-banner-text');
+const conflictDialogEl = document.getElementById('conflict-dialog');
+const conflictTagEl = document.getElementById('conflict-tag');
+const conflictTitleEl = document.getElementById('conflict-title');
+const conflictLeadEl = document.getElementById('conflict-lead');
+const conflictLocalRevEl = document.getElementById('conflict-local-rev');
+const conflictRemoteRevEl = document.getElementById('conflict-remote-rev');
+const conflictRemoteSourceEl = document.getElementById('conflict-remote-source');
+const conflictReasonEl = document.getElementById('conflict-reason');
+const btnConflictReload = document.getElementById('btn-conflict-reload');
+const btnConflictOverwrite = document.getElementById('btn-conflict-overwrite');
+const btnConflictKeep = document.getElementById('btn-conflict-keep');
+const btnConflictClose = document.getElementById('btn-conflict-close');
 const toastRegion = document.getElementById('toast-region');
 
 let lintTimer = null;
@@ -62,6 +74,73 @@ let lintReqSeq = 0;
 let lastCoalesceKey = null;
 let lastCoalesceAt = 0;
 let pendingCharFocusHint = null;
+let activeConflictInfo = null;
+
+function clearConflictState() {
+  activeConflictInfo = null;
+  sseBanner.hidden = true;
+  if (conflictDialogEl?.open) conflictDialogEl.close();
+}
+
+function showConflictPrompt({
+  mode = 'sse',
+  remoteRevision = null,
+  source = '外部协作工具',
+  reason = '',
+  openModal = true,
+} = {}) {
+  const localRev = state.savedRevision || 1;
+  const remoteLabel = remoteRevision ? `v${remoteRevision}` : '更新版本';
+  const rawSource = String(source || '').trim();
+  const sourceLabel = rawSource === 'mcp'
+    ? '协作工具 (MCP)'
+    : (rawSource === 'ui' ? '另一网页标签页' : (rawSource || '外部协作工具'));
+  activeConflictInfo = { mode, remoteRevision, source: rawSource || sourceLabel, reason };
+
+  if (mode === 'save409') {
+    sseBannerText.textContent = `保存冲突：磁盘已是 ${remoteLabel}，而本地基于 v${localRev} 修改。`;
+  } else {
+    sseBannerText.textContent = `${sourceLabel} 已将本工程更新至 ${remoteLabel}，而当前网页有未保存修改（基于 v${localRev}）。`;
+  }
+  sseBanner.hidden = false;
+
+  if (!conflictDialogEl) return;
+  conflictTagEl.textContent = mode === 'save409' ? '⚠ 保存冲突' : '⚠ 外部更新提醒';
+  conflictTitleEl.textContent = mode === 'save409'
+    ? '保存被拦截：检测到更新的版本'
+    : (rawSource === 'ui' ? '另一网页标签页已更新本工程' : '外部协作工具已更新本工程');
+  conflictLeadEl.textContent = mode === 'save409'
+    ? `磁盘上的工程已经更新到 ${remoteLabel}，直接保存会覆盖外部修改，请选择如何处理：`
+    : `${sourceLabel} 刚刚将本工程更新到了 ${remoteLabel}，但你当前页面里还有未保存的修改。为避免丢失内容，请先选择如何处理：`;
+  conflictLocalRevEl.textContent = `v${localRev} · 未保存`;
+  conflictRemoteRevEl.textContent = remoteLabel;
+  conflictRemoteSourceEl.textContent = mode === 'save409' ? '磁盘当前版本' : `来自 ${sourceLabel}`;
+  if (reason && reason !== 'save' && reason !== 'mutate') {
+    conflictReasonEl.textContent = `外部更新说明：${reason}`;
+    conflictReasonEl.hidden = false;
+  } else {
+    conflictReasonEl.textContent = '';
+    conflictReasonEl.hidden = true;
+  }
+  btnConflictReload.textContent = remoteRevision ? `载入最新版本 (${remoteLabel})` : '载入最新版本';
+
+  if (openModal && !conflictDialogEl.open) {
+    conflictDialogEl.showModal();
+    btnConflictReload.focus();
+  }
+}
+
+async function reloadLatestProject() {
+  if (!state.project) return;
+  try {
+    const fresh = await api.loadProject(state.project.id);
+    clearConflictState();
+    loadProjectObject(fresh, { resetHistory: true });
+    toast(`已载入最新版本 v${fresh.revision}`, 'ok');
+  } catch (err) {
+    toast(`载入失败：${err.message}`, 'error');
+  }
+}
 
 function computeProjectFingerprint(proj) {
   if (!proj) return '';
@@ -185,7 +264,8 @@ function ensureValidSelection() {
   const flat = flattenRows(state.project);
   if (!flat.length) {
     state.selectedUid = null;
-    state.activeActId = state.project.acts[0]?.id || null;
+    const activeExists = state.project.acts.some(a => a.id === state.activeActId);
+    if (!activeExists) state.activeActId = state.project.acts[0]?.id || null;
     return;
   }
   const loc = state.selectedUid ? findRowByUid(state.project, state.selectedUid) : null;
@@ -193,9 +273,14 @@ function ensureValidSelection() {
     state.activeActId = loc.act.id;
     return;
   }
-  const act = state.project.acts.find(a => a.id === state.activeActId) || state.project.acts[0];
-  state.activeActId = act.id;
-  state.selectedUid = act.rows[0]?.uid || flat[0].uid;
+  const activeAct = state.project.acts.find(a => a.id === state.activeActId);
+  if (activeAct) {
+    state.selectedUid = activeAct.rows[0]?.uid || null;
+    return;
+  }
+  const firstAct = state.project.acts[0];
+  state.activeActId = firstAct?.id || null;
+  state.selectedUid = firstAct?.rows[0]?.uid || flat[0].uid;
 }
 
 function getSelectedFlatIndex() {
@@ -245,7 +330,7 @@ function renderAll({ scrubImmediate = false, scrollToSelected = false, keepDom =
   stagePane.scheduleScrub({ immediate: scrubImmediate });
 }
 
-function commitMutation(operations, label = '编辑', { keepDom = false, scrubImmediate = false, coalesceKey = null } = {}) {
+function commitMutation(operations, label = '编辑', { keepDom = false, scrubImmediate = false, coalesceKey = null, skipRender = false } = {}) {
   if (!state.project) return null;
   const now = Date.now();
   const shouldCoalesce = Boolean(coalesceKey && coalesceKey === lastCoalesceKey && (now - lastCoalesceAt) < 650);
@@ -260,7 +345,9 @@ function commitMutation(operations, label = '编辑', { keepDom = false, scrubIm
   if (summary.createdUids?.length === 1 && operations.some(o => o.op === 'insert' || o.op === 'add_act')) {
     state.selectedUid = summary.createdUids[0];
   }
-  renderAll({ scrubImmediate, keepDom, scrollToSelected: !keepDom });
+  if (!skipRender) {
+    renderAll({ scrubImmediate, keepDom, scrollToSelected: !keepDom });
+  }
   scheduleLint();
   return summary;
 }
@@ -274,7 +361,7 @@ function loadProjectObject(projectObj, { resetHistory = false } = {}) {
   state.dirty = false;
   state.multiSelectedUids.clear();
   state.playingFlatIndex = null;
-  sseBanner.hidden = true;
+  clearConflictState();
   if (resetHistory) {
     state.undoStack = [];
     state.redoStack = [];
@@ -298,7 +385,7 @@ async function refreshProjectList() {
 }
 
 async function saveCurrentProject({ reason = null, force = false } = {}) {
-  if (!state.project || state.saving) return;
+  if (!state.project || state.saving) return false;
   scriptPane.flushPendingTiming();
   state.saving = true;
   updateTopbarState();
@@ -311,17 +398,22 @@ async function saveCurrentProject({ reason = null, force = false } = {}) {
     state.savedRevision = res.revision;
     state.savedFingerprint = computeProjectFingerprint(state.project);
     state.dirty = false;
-    sseBanner.hidden = true;
+    clearConflictState();
     await refreshProjectList();
     toast(`已保存（v${res.revision}）`, 'ok');
+    return true;
   } catch (err) {
     if (err.status === 409) {
-      sseBannerText.textContent = `保存冲突：磁盘已是 v${err.payload?.currentRevision}，本地基于 v${state.savedRevision} 修改。`;
-      sseBanner.hidden = false;
-      toast('检测到版本冲突，请从顶部横幅选择载入最新或保留本地后重试', 'error');
+      showConflictPrompt({
+        mode: 'save409',
+        remoteRevision: err.payload?.currentRevision,
+        source: '外部修改',
+        openModal: true,
+      });
     } else {
       toast(`保存失败：${err.message}`, 'error');
     }
+    return false;
   } finally {
     state.saving = false;
     updateTopbarState();
@@ -349,6 +441,10 @@ const ctx = {
     scriptPane.flushPendingTiming();
     const act = state.project?.acts.find(a => a.id === actId);
     if (!act) return;
+    if (stagePane.isPlaying()) {
+      stagePane.stopIfPlaying({ silent: true });
+      state.playingFlatIndex = null;
+    }
     pendingCharFocusHint = null;
     state.activeActId = act.id;
     state.selectedUid = act.rows[0]?.uid || null;
@@ -360,6 +456,10 @@ const ctx = {
     scriptPane.flushPendingTiming();
     const loc = state.project ? findRowByUid(state.project, uid) : null;
     if (!loc) return;
+    if (stagePane.isPlaying()) {
+      stagePane.stopIfPlaying({ silent: true });
+      state.playingFlatIndex = null;
+    }
     pendingCharFocusHint = null;
     const sameAct = loc.act.id === state.activeActId;
     state.activeActId = loc.act.id;
@@ -401,7 +501,10 @@ const ctx = {
   },
 
   patchSelectedRow: (patch, label = '更新行', opts = {}) => {
-    if (!state.selectedUid) return;
+    if (!state.selectedUid) {
+      toast('当前幕暂无分镜，请先点击「＋插行」添加一行', 'info');
+      return;
+    }
     const realPatch = {};
     const unset = [];
     for (const [k, v] of Object.entries(patch)) {
@@ -436,8 +539,12 @@ const ctx = {
 
   insertRowAfterSelected: (rowObj = {}) => {
     if (!state.project) return;
-    if (state.selectedUid) commitMutation([{ op: 'insert', afterUid: state.selectedUid, row: rowObj }], '插入事件行', { scrubImmediate: true });
-    else commitMutation([{ op: 'insert', actId: state.activeActId, row: rowObj }], '插入事件行', { scrubImmediate: true });
+    const selLoc = state.selectedUid ? findRowByUid(state.project, state.selectedUid) : null;
+    if (selLoc && selLoc.act.id === state.activeActId) {
+      commitMutation([{ op: 'insert', afterUid: state.selectedUid, row: rowObj }], '插入事件行', { scrubImmediate: true });
+    } else {
+      commitMutation([{ op: 'insert', actId: state.activeActId, row: rowObj }], '插入事件行', { scrubImmediate: true });
+    }
   },
 
   moveSelectedRow: delta => {
@@ -447,6 +554,32 @@ const ctx = {
     const targetIdx = loc.rowIndex + delta;
     if (targetIdx < 0 || targetIdx >= loc.act.rows.length) return;
     commitMutation([{ op: 'move', uid: state.selectedUid, targetActId: loc.act.id, toIndex: targetIdx }], '移动行', { scrubImmediate: true });
+  },
+
+  moveRowTo: (uid, targetActId = null, toIndex = null) => {
+    if (!state.project || !uid) return false;
+    scriptPane.flushPendingTiming();
+    const loc = findRowByUid(state.project, uid);
+    if (!loc) return false;
+    const destActId = targetActId || loc.act.id;
+    const destAct = state.project.acts.find(a => a.id === destActId);
+    if (!destAct) return false;
+    const crossAct = destActId !== loc.act.id;
+    const finalIndex = Number.isInteger(toIndex)
+      ? Math.max(0, Math.min(crossAct ? destAct.rows.length : Math.max(0, destAct.rows.length - 1), toIndex))
+      : destAct.rows.length;
+    if (!crossAct && finalIndex === loc.rowIndex) return false;
+    if (crossAct) state.multiSelectedUids.clear();
+    commitMutation([{ op: 'move', uid, targetActId: destActId, toIndex: finalIndex }], crossAct ? '跨幕移动行' : '拖拽调整行顺序', { scrubImmediate: true, skipRender: true });
+    state.activeActId = destActId;
+    state.selectedUid = uid;
+    renderAll({ scrubImmediate: true, scrollToSelected: true });
+    if (crossAct) {
+      toast(`已移入「${destAct.name}」（可用 Ctrl+Z 撤销）`, 'ok');
+    } else {
+      toast(`已移至本幕第 ${finalIndex + 1} 镜`, 'ok');
+    }
+    return true;
   },
 
   batchPatchRows: (uids, patch, label = '批量更新') => {
@@ -506,6 +639,25 @@ const ctx = {
   renameActiveAct: name => {
     if (!state.activeActId) return;
     commitMutation([{ op: 'rename_act', actId: state.activeActId, name }], '重命名幕');
+  },
+
+  reorderAct: (actId, toIndex) => {
+    if (!state.project || !actId) return false;
+    scriptPane.flushPendingTiming();
+    const fromIndex = state.project.acts.findIndex(a => a.id === actId);
+    if (fromIndex < 0) return false;
+    const clamped = Math.max(0, Math.min(state.project.acts.length - 1, Number(toIndex)));
+    if (clamped === fromIndex) return false;
+    const actName = state.project.acts[fromIndex].name;
+    commitMutation([{ op: 'reorder_act', actId, toIndex: clamped }], '调整分幕顺序', { scrubImmediate: true, skipRender: true });
+    state.activeActId = actId;
+    const movedAct = state.project.acts.find(a => a.id === actId);
+    if (movedAct && !movedAct.rows.some(r => r.uid === state.selectedUid)) {
+      state.selectedUid = movedAct.rows[0]?.uid || null;
+    }
+    renderAll({ scrubImmediate: true, scrollToSelected: false });
+    toast(`已将「${actName}」移至第 ${clamped + 1} 位`, 'ok');
+    return true;
   },
 
   addAct: () => {
@@ -673,7 +825,10 @@ const ctx = {
   openPicker: (type, opts) => drawers.openPicker(type, opts),
   openBatchVoice: () => drawers.openBatchVoiceDialog(),
   openProjectSettings: () => drawers.openProjectSettingsDrawer(),
-  cacheAssetLabels: labels => stagePane.cacheLabels(labels),
+  cacheAssetLabels: labels => {
+    stagePane.cacheLabels(labels);
+    if (state.project) scriptPane.render({ keepDom: true, updateRibbon: false });
+  },
   resolveAssetLabel: (kind, id) => stagePane.getLabel(kind, id),
   flushPendingTiming: () => scriptPane.flushPendingTiming(),
   getDockMode: () => state.dockMode,
@@ -881,7 +1036,10 @@ btnPublish.addEventListener('click', async () => {
   scriptPane.flushPendingTiming();
   btnPublish.disabled = true;
   try {
-    if (state.dirty) await saveCurrentProject({ reason: 'before-publish' });
+    if (state.dirty) {
+      const savedOk = await saveCurrentProject({ reason: 'before-publish' });
+      if (!savedOk) return;
+    }
     const mode = state.project.settings?.previewMode || 'transCover';
     const res = await api.publish(state.project, mode);
     toast('已保存并发布到独立 Viewer，正在打开…', 'ok');
@@ -905,17 +1063,33 @@ btnTheme.addEventListener('click', () => {
   applyTheme(document.documentElement.dataset.theme === 'day' ? 'night' : 'day');
 });
 
-document.getElementById('btn-sse-reload').addEventListener('click', async () => {
-  if (!state.project) return;
-  try {
-    const fresh = await api.loadProject(state.project.id);
-    loadProjectObject(fresh, { resetHistory: true });
-    toast(`已载入最新版本 v${fresh.revision}`, 'ok');
-  } catch (err) {
-    toast(`载入失败：${err.message}`, 'error');
-  }
+document.getElementById('btn-sse-reload').addEventListener('click', reloadLatestProject);
+document.getElementById('btn-sse-review')?.addEventListener('click', () => {
+  showConflictPrompt({ ...(activeConflictInfo || { mode: 'sse' }), openModal: true });
 });
 document.getElementById('btn-sse-dismiss').addEventListener('click', () => { sseBanner.hidden = true; });
+
+btnConflictReload?.addEventListener('click', reloadLatestProject);
+btnConflictOverwrite?.addEventListener('click', async () => {
+  if (conflictDialogEl?.open) conflictDialogEl.close();
+  await saveCurrentProject({
+    force: true,
+    reason: `网页覆盖外部更新(${activeConflictInfo?.remoteRevision ? `原v${activeConflictInfo.remoteRevision}` : '冲突'})`,
+  });
+});
+const closeConflictKeepDraft = () => {
+  if (conflictDialogEl?.open) conflictDialogEl.close();
+  if (activeConflictInfo) sseBanner.hidden = false;
+};
+btnConflictKeep?.addEventListener('click', closeConflictKeepDraft);
+btnConflictClose?.addEventListener('click', closeConflictKeepDraft);
+conflictDialogEl?.addEventListener('cancel', ev => {
+  ev.preventDefault();
+  closeConflictKeepDraft();
+});
+conflictDialogEl?.addEventListener('click', ev => {
+  if (ev.target === conflictDialogEl) closeConflictKeepDraft();
+});
 
 // Keyboard shortcuts
 document.addEventListener('keydown', ev => {
@@ -927,6 +1101,7 @@ document.addEventListener('keydown', ev => {
     return;
   }
   if (ev.key === 'Escape') {
+    if (conflictDialogEl?.open) { ev.preventDefault(); closeConflictKeepDraft(); return; }
     if (!exportMenu.hidden) { exportMenu.hidden = true; btnExportMenu.setAttribute('aria-expanded', 'false'); return; }
     if (!projectMenu.hidden) { projectMenu.hidden = true; btnProjectMenu.setAttribute('aria-expanded', 'false'); return; }
     if (drawers.isAnyOpen()) { drawers.closeAll(); return; }
@@ -1005,7 +1180,8 @@ async function init() {
     if (!ev || !ev.projectId) return;
     await refreshProjectList().catch(() => {});
     if (!state.project || ev.projectId !== state.project.id) return;
-    if (ev.revision && ev.revision === state.savedRevision) return;
+    if (state.saving) return;
+    if (ev.revision && ev.revision <= state.savedRevision) return;
     if (!state.dirty) {
       const fresh = await api.loadProject(state.project.id).catch(() => null);
       if (fresh) {
@@ -1013,8 +1189,13 @@ async function init() {
         toast(`已同步外部更新（v${fresh.revision}）`);
       }
     } else {
-      sseBannerText.textContent = `协作工具（${ev.source || '外部'}）更新了本工程至 v${ev.revision || '?'}，而当前有未保存修改。`;
-      sseBanner.hidden = false;
+      showConflictPrompt({
+        mode: 'sse',
+        remoteRevision: ev.revision,
+        source: ev.source || ev.author || '外部',
+        reason: ev.reason || '',
+        openModal: true,
+      });
     }
   });
 

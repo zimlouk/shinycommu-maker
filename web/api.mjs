@@ -206,6 +206,11 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id, label, category }),
   }),
+  saveCustomBgmLabel: (id, { label, kind, category } = {}) => request('/api/assets/bgm-label', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ id, label, kind, category }),
+  }),
   uploadMedia: async (projectId, kind, file, { title, slug } = {}) => {
     const ext = file.name.includes('.') ? `.${file.name.split('.').pop().toLowerCase()}` : '.m4a';
     const headers = {

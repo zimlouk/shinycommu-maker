@@ -42,11 +42,15 @@ export const MCP_TOOLS = [
       required: ['type'],
       properties: {
         type: { type: 'string', enum: ['bg', 'bgm', 'se', 'spine', 'anim_combos', 'spine_anims', 'fg', 'text_frame', 'card_icon', 'still'] },
-        query: { type: 'string', description: '中文/ID 搜索词（空格分词）' },
-        category: { type: 'string', description: '分类筛选' },
+        query: { type: 'string', description: '中文/日文曲名/乐器/ID 搜索词（空格分词）' },
+        kind: { type: 'string', enum: ['music', 'ambient', 'special', 'custom', 'unclassified'], description: 'BGM 大类筛选：music（旋律配乐）、ambient（环境循环音）、special（静音/现场/特殊）、custom（工程自制）、unclassified（未标注）' },
+        category: { type: 'string', description: '分类筛选（BG 场景 / SE 类别 / BGM 情绪或环境场景分类）' },
         timeOfDay: { type: 'string', description: 'BG 时段（day/sunset/night 等）' },
-        emotion: { type: 'string', description: 'BGM 情绪筛选' },
+        emotion: { type: 'string', description: 'BGM 情绪/分类筛选（兼容旧参数，可与 category 互换）' },
+        tempo: { type: 'string', enum: ['slow', 'medium', 'fast', 'free'], description: 'BGM 节奏速度筛选（仅 music）' },
+        intro: { type: 'string', enum: ['soft_fade', 'direct', 'strong'], description: 'BGM 起手方式筛选（soft_fade 柔入适合 L-Cut、direct 平稳直入、strong 强起）' },
         character: { type: 'string', description: '角色键或中文名（如 mano / nichika / 樱木真乃）' },
+        unit: { type: 'string', description: 'Spine 283 组合筛选（如 illumination_stars / shhis 等）' },
         spineKey: { type: 'string', description: 'type=spine_anims 时传入 type/category/id（如 characters/stand/024）' },
         projectId: { type: 'string', description: '可选：把该工程的自定义 BGM/SE 置顶纳入检索' },
         limit: { type: 'integer', minimum: 1, maximum: 100 },
@@ -254,10 +258,14 @@ export function createMcpHandler({ runtime, httpNotifyPort = null }) {
         return runtime.catalog.search({
           type: args.type,
           query: args.query || '',
+          kind: args.kind || '',
           category: args.category || '',
           timeOfDay: args.timeOfDay || '',
           emotion: args.emotion || '',
+          tempo: args.tempo || '',
+          intro: args.intro || '',
           character: args.character || '',
+          unit: args.unit || '',
           project,
           limit: args.limit || 30,
           offset: args.offset || 0,
@@ -319,7 +327,7 @@ export function createMcpHandler({ runtime, httpNotifyPort = null }) {
           dryRun: Boolean(args.dryRun),
         });
         if (!res.dryRun) {
-          await notify({ type: 'project-updated', projectId: args.projectId, revision: res.revision, author: 'mcp', reason: args.reason });
+          await notify({ type: 'project-updated', projectId: args.projectId, revision: res.revision, author: 'mcp', reason: args.reason || 'mcp-mutate' });
         }
         return {
           dryRun: res.dryRun,
@@ -369,12 +377,13 @@ export function createMcpHandler({ runtime, httpNotifyPort = null }) {
           const { applyMutations } = await import('./core/scenario-model.mjs');
           finalProject = applyMutations(next, ops).project;
         }
+        const attachReason = args.reason || `mcp-attach-media(${ingested.length})`;
         const saved = await runtime.saveProject(finalProject, {
           expectedRevision: args.expectedRevision,
-          snapshotReason: args.reason || `mcp-attach-media(${ingested.length})`,
+          snapshotReason: attachReason,
           author: 'mcp',
         });
-        await notify({ type: 'project-updated', projectId: args.projectId, revision: saved.project.revision, author: 'mcp' });
+        await notify({ type: 'project-updated', projectId: args.projectId, revision: saved.project.revision, author: 'mcp', reason: attachReason });
         return {
           projectId: args.projectId,
           revision: saved.project.revision,
@@ -405,6 +414,7 @@ export function createMcpHandler({ runtime, httpNotifyPort = null }) {
               projectId: args.projectId,
               revision: normalizeResult.project.revision,
               author: 'mcp',
+              reason: 'mcp-normalize',
             });
           }
         }
@@ -441,7 +451,7 @@ export function createMcpHandler({ runtime, httpNotifyPort = null }) {
             expectedRevision: args.expectedRevision,
             author: 'mcp',
           });
-          await notify({ type: 'project-updated', projectId: args.projectId, revision: res.project.revision, author: 'mcp' });
+          await notify({ type: 'project-updated', projectId: args.projectId, revision: res.project.revision, author: 'mcp', reason: `mcp-restore(${args.snapshotId})` });
           return {
             projectId: args.projectId,
             revision: res.project.revision,

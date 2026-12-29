@@ -96,8 +96,28 @@ export function createStagePane(ctx) {
       scrubTimer = null;
       const project = ctx.getProject();
       if (!project) return;
-      const flatIndex = ctx.getSelectedFlatIndex();
-      const snapshot = computeStageStateAt(project, flatIndex);
+      const selectedRow = ctx.getSelectedRow();
+      const snapshot = selectedRow
+        ? computeStageStateAt(project, ctx.getSelectedFlatIndex())
+        : {
+          flatIndex: 0,
+          actIndex: 0,
+          rowIndex: 0,
+          uid: null,
+          bg: null,
+          bgOff: false,
+          fg: null,
+          middleFg: null,
+          still: null,
+          stillType: null,
+          stillId: null,
+          textFrame: 'off',
+          bgm: null,
+          bgmLoop: true,
+          activeCharacters: [],
+          curtains: [],
+          currentRow: null,
+        };
       lastSnapshot = snapshot;
       renderEvidence(snapshot, project);
       renderOverlay();
@@ -149,11 +169,22 @@ export function createStagePane(ctx) {
     postToBridge({ type: 'studio:previewChapterPopup', chapterPopup });
   }
 
-  function stopIfPlaying() {
-    if (playing) postToBridge({ type: 'studio:stop' });
+  function stopIfPlaying({ silent = false } = {}) {
+    if (!playing) return;
+    playing = false;
+    popupPreviewActive = false;
+    overlay.hidden = optHideUi;
+    delete btnPlay.dataset.playing;
+    btnPlay.textContent = '▶ 播放';
+    postToBridge({ type: 'studio:stop' });
+    if (!silent) {
+      ctx.setPlayingFlatIndex(null);
+      scheduleScrub({ immediate: true });
+    }
   }
 
   function setPlayingStopped() {
+    if (!playing) return;
     playing = false;
     delete btnPlay.dataset.playing;
     btnPlay.textContent = '▶ 播放';
@@ -360,7 +391,7 @@ export function createStagePane(ctx) {
       : '静音';
     const bgmPick = document.createElement('button');
     bgmPick.type = 'button';
-    bgmPick.style.cssText = 'border:0;background:transparent;display:inline-flex;align-items:center;gap:4px;padding:0 2px;min-width:0;';
+    bgmPick.style.cssText = 'border:0;background:transparent;display:inline-flex;align-items:center;gap:4px;padding:0 2px;min-width:0;max-width:100%;overflow:hidden;';
     bgmPick.innerHTML = `<span class="evidence-k">配乐</span><span class="evidence-v">${escapeHtml(bgmLabel)}</span>`;
     bgmPick.addEventListener('click', () => ctx.openPicker('bgm'));
     bgmPill.appendChild(bgmPick);
